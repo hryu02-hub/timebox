@@ -7,6 +7,10 @@
 
   const SUPABASE_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js';
   const TABLE = 'timebox_days';
+  const SETTINGS_TABLE = 'timebox_settings';
+  // 기기 간에 동기화되는 설정 (Supabase 접속 정보는 기기별이라 제외)
+  const SYNC_KEYS = ['start', 'end', 'step', 'gcalUrl', 'gcalKey'];
+  const GCAL_FRESH_MS = 5 * 60 * 1000;
   const CFG = window.TIMEBOX_CONFIG || {};
   const DEFAULTS = { start: 6, end: 24, step: 30 };
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -91,7 +95,12 @@
   function unmarkDirty(s) { store.set('tb:dirty', store.get('tb:dirty', []).filter((x) => x !== s)); }
 
   let settings = { ...DEFAULTS, ...store.get('tb:settings', {}) };
-  const saveSettings = () => store.set('tb:settings', settings);
+  // sync=true: 다른 기기와 공유되는 설정이 바뀜 → 서버에도 올림
+  function saveSettings(sync = true) {
+    if (sync) { settings.updatedAt = Date.now(); store.set('tb:settingsDirty', true); }
+    store.set('tb:settings', settings);
+    if (sync) pushSettings();
+  }
 
   let cur = todayStr();
   let day = loadDay(cur);
@@ -245,11 +254,13 @@
         if (e.key === 'Enter') { e.preventDefault(); row.nextElementSibling?.querySelector('.slot-input')?.focus(); }
       });
       const cb = check(!!data.done, (v) => { setSlot(key, { done: v }); row.classList.toggle('done', v); }, `${key} 완료`);
-      row.append(el('span', { class: 'slot-time' }, isHour ? key : key.slice(2)), input, cb);
+      const main = el('div', { class: 'slot-main' }, el('div', { class: 'ev-list' }), input);
+      row.append(el('span', { class: 'slot-time' }, isHour ? key : key.slice(2)), main, cb);
       tagSlot(row, data.text);
       box.append(row);
     }
     markNow();
+    paintEvents();
   }
 
   function setSlot(key, patch) {
@@ -349,6 +360,242 @@
     $('#slots').scrollTop = 0;
     if (cur === todayStr()) setTimeout(() => scrollToNow(false), 0);
     pullDay(cur);
+    loadEvents();
+  }
+
+  // ---------- google calendar (Apps Script, 읽기 전용) ----------
+  const gcalInflight = new Map();
+  let gcalStatus = { state: 'off', msg: '' };
+
+  const gcalReady = () => !!(settings.gcalUrl && settings.gcalKey);
+  const gcalCached = (s) => store.get('tb:gcal:' + s, null);
+  const keyToMin = (k) => { const [h, m] = k.split(':').map(Number); return h * 60 + m; };
+  const fmtMin = (m) => minToKey(Math.min(m, 1440));
+
+  function newSecret() {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    return [...bytes].map((b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[b % 62]).join('');
+  }
+
+  // 사용자가 script.google.com 에 붙여넣을 코드 (비밀 키가 들어가 있어요)
+  function gcalScript(secret) {
+    return [
+      '/**',
+      ' * 타임박스 플래너 ↔ 구글 캘린더 (읽기 전용)',
+      ' * 배포 > 새 배포 > 유형: 웹 앱 / 실행: 나 / 액세스 권한: 모든 사용자',
+      ' * 아래 SECRET은 타임박스 앱이 만든 비밀 키예요. 다른 사람에게 공유하지 마세요.',
+      ' */',
+      `const SECRET = '${secret}';`,
+      '',
+      'function doPost(e) {',
+      '  let req = {};',
+      '  try { req = JSON.parse((e && e.postData && e.postData.contents) || "{}"); } catch (err) {}',
+      '  if (!SECRET || req.key !== SECRET) return json_({ ok: false, error: "unauthorized" });',
+      '  const day = String(req.day || "");',
+      '  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day)) return json_({ ok: false, error: "bad day" });',
+      '',
+      '  const tz = Session.getScriptTimeZone();',
+      '  const p = day.split("-").map(Number);',
+      '  const next = Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2] + 1)), "UTC", "yyyy-MM-dd");',
+      '  const dayStart = Utilities.parseDate(day + " 00:00:00", tz, "yyyy-MM-dd HH:mm:ss");',
+      '  const dayEnd = Utilities.parseDate(next + " 00:00:00", tz, "yyyy-MM-dd HH:mm:ss");',
+      '',
+      '  const events = [];',
+      '  CalendarApp.getAllCalendars().forEach(function (cal) {',
+      '    if (cal.isHidden() || !cal.isSelected()) return;',
+      '    cal.getEvents(dayStart, dayEnd).forEach(function (ev) {',
+      '      try { if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) return; } catch (err) {}',
+      '      const allDay = ev.isAllDayEvent();',
+      '      const s = ev.getStartTime().getTime(), en = ev.getEndTime().getTime();',
+      '      events.push({',
+      '        title: ev.getTitle() || "(제목 없음)",',
+      '        allDay: allDay,',
+      '        startMin: allDay ? 0 : Math.max(0, Math.round((s - dayStart.getTime()) / 60000)),',
+      '        endMin: allDay ? 1440 : Math.min(1440, Math.round((en - dayStart.getTime()) / 60000)),',
+      '        cal: cal.getName(),',
+      '        color: cal.getColor()',
+      '      });',
+      '    });',
+      '  });',
+      '  events.sort(function (a, b) { return (b.allDay - a.allDay) || (a.startMin - b.startMin); });',
+      '  return json_({ ok: true, day: day, events: events });',
+      '}',
+      '',
+      'function doGet() {',
+      '  return json_({ ok: true, hello: "timebox" });',
+      '}',
+      '',
+      'function json_(obj) {',
+      '  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);',
+      '}',
+      '',
+    ].join('\n');
+  }
+
+  function setGcalStatus(state, msg = '') {
+    gcalStatus = { state, msg };
+    renderGcalInfo();
+  }
+
+  async function requestEvents(url, key, s) {
+    // text/plain POST → CORS 사전 요청 없이 Apps Script로 바로 전달돼요
+    const res = await fetch(url, { method: 'POST', body: JSON.stringify({ key, day: s }), redirect: 'follow' });
+    let json;
+    try { json = await res.json(); } catch { throw new Error('응답을 읽지 못했어요. 배포 설정(액세스: 모든 사용자)을 확인하세요'); }
+    if (!json.ok) throw new Error(json.error === 'unauthorized' ? '비밀 키가 맞지 않아요. 앱에서 복사한 코드를 그대로 붙여넣었는지 확인하세요' : (json.error || '응답 오류'));
+    return Array.isArray(json.events) ? json.events : [];
+  }
+
+  function fetchEvents(s, force = false) {
+    if (!gcalReady()) return Promise.resolve(null);
+    const cached = gcalCached(s);
+    if (!force && cached && Date.now() - cached.at < GCAL_FRESH_MS) return Promise.resolve(cached);
+    if (!navigator.onLine) return Promise.resolve(cached);
+    if (gcalInflight.has(s)) return gcalInflight.get(s);
+    const p = requestEvents(settings.gcalUrl, settings.gcalKey, s)
+      .then((events) => { const entry = { at: Date.now(), events }; store.set('tb:gcal:' + s, entry); setGcalStatus('ok'); return entry; })
+      .catch((e) => { console.warn(e); setGcalStatus('error', e.message); return cached; })
+      .finally(() => gcalInflight.delete(s));
+    gcalInflight.set(s, p);
+    return p;
+  }
+
+  async function loadEvents(force = false) {
+    const s = cur;
+    paintEvents();
+    if (!gcalReady()) return;
+    await fetchEvents(s, force);
+    if (s === cur) paintEvents();
+  }
+
+  function evChip(ev, withTime = true) {
+    const time = ev.allDay ? '종일' : `${fmtMin(ev.startMin)}–${fmtMin(ev.endMin)}`;
+    const chip = el('button', {
+      type: 'button', class: 'ev', title: `${ev.title} · ${time} · ${ev.cal || ''}`,
+      style: `--ev:${/^#[0-9a-f]{3,8}$/i.test(ev.color || '') ? ev.color : 'var(--accent)'}`,
+    }, el('span', { class: 'ev-title' }, ev.title));
+    if (withTime) chip.append(el('span', { class: 'ev-time' }, time));
+    return chip;
+  }
+
+  function paintEvents() {
+    const rows = $$('#slots .slot');
+    rows.forEach((r) => {
+      r.classList.remove('busy');
+      r.style.removeProperty('--ev');
+      r.querySelector('.ev-list')?.replaceChildren();
+    });
+    const strip = $('#calStrip');
+    strip.replaceChildren();
+    strip.hidden = true;
+    if (!gcalReady()) return;
+
+    const events = gcalCached(cur)?.events || [];
+    const outside = [];
+
+    for (const ev of events) {
+      if (ev.allDay) { outside.push(ev); continue; }
+      const s = ev.startMin;
+      const e = Math.max(ev.endMin, s + 1);
+      let first = true;
+      for (const row of rows) {
+        const rs = keyToMin(row.dataset.key);
+        const re = rs + settings.step;
+        if (s < re && e > rs) {
+          if (!row.classList.contains('busy')) { row.classList.add('busy'); row.style.setProperty('--ev', /^#[0-9a-f]{3,8}$/i.test(ev.color || '') ? ev.color : 'var(--accent)'); }
+          if (first) {
+            const chip = evChip(ev);
+            const input = row.querySelector('.slot-input');
+            chip.addEventListener('click', () => {
+              if (input.value.trim()) { toast(`${ev.title} · ${chip.querySelector('.ev-time').textContent}`); return; }
+              input.value = ev.title;
+              input.dispatchEvent(new Event('input'));
+              toast('일정을 이 칸에 적었어요');
+            });
+            row.querySelector('.ev-list').append(chip);
+            first = false;
+          }
+        }
+      }
+      // 시간표 범위 밖(예: 새벽 일정)은 위쪽 줄에 따로 보여줘요
+      if (first) outside.push(ev);
+    }
+
+    if (outside.length) {
+      strip.hidden = false;
+      strip.append(el('span', { class: 'cal-label' }, '📅'), ...outside.map((ev) => evChip(ev)));
+    }
+  }
+
+  function renderGcalInfo() {
+    const ready = gcalReady();
+    const info = $('#gcalInfo');
+    if (!info) return;
+    $('#gcalSetup').hidden = ready;
+    $('#gcalOn').hidden = !ready;
+    if (!ready) info.textContent = '연결 안 됨';
+    else if (gcalStatus.state === 'error') info.textContent = `연결 오류: ${gcalStatus.msg}`;
+    else info.textContent = '연결됨 · 타임박스에 일정이 함께 보여요';
+  }
+
+  async function gcalConnect() {
+    const url = $('#gcalUrlInput').value.trim();
+    const msg = $('#gcalMsg');
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) {
+      msg.textContent = '웹 앱 URL은 https://script.google.com/macros/s/…/exec 형태예요.';
+      return;
+    }
+    msg.textContent = '연결을 확인하는 중…';
+    try {
+      const events = await requestEvents(url, settings.gcalKey, todayStr());
+      settings.gcalUrl = url;
+      saveSettings();
+      store.set('tb:gcal:' + todayStr(), { at: Date.now(), events });
+      msg.textContent = '';
+      setGcalStatus('ok');
+      toast(`연결됐어요 · 오늘 일정 ${events.length}개`);
+      loadEvents(true);
+    } catch (e) {
+      msg.textContent = e.message === 'Failed to fetch'
+        ? '연결하지 못했어요. 배포할 때 액세스 권한을 "모든 사용자"로 했는지 확인하세요.'
+        : e.message;
+    }
+  }
+
+  function gcalDisconnect() {
+    delete settings.gcalUrl;
+    saveSettings();
+    store.keys().filter((k) => k.startsWith('tb:gcal:')).forEach((k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
+    setGcalStatus('off');
+    paintEvents();
+    toast('구글 캘린더 연결을 해제했어요');
+  }
+
+  async function copyGcalCode() {
+    if (!settings.gcalKey) { settings.gcalKey = newSecret(); saveSettings(); }
+    const code = gcalScript(settings.gcalKey);
+    const ta = $('#gcalCode');
+    ta.value = code;
+    try {
+      await navigator.clipboard.writeText(code);
+      ta.hidden = true;
+      toast('코드를 복사했어요');
+    } catch {
+      ta.hidden = false;
+      ta.focus();
+      ta.select();
+      toast('아래 코드를 전체 선택해서 복사하세요');
+    }
+  }
+
+  function pruneGcalCache() {
+    const limit = Date.now() - 14 * 24 * 3600 * 1000;
+    for (const k of store.keys()) {
+      if (!k.startsWith('tb:gcal:')) continue;
+      const v = store.get(k, null);
+      if (!v || v.at < limit) try { localStorage.removeItem(k); } catch { /* ignore */ }
+    }
   }
 
   // ---------- sync (Supabase) ----------
@@ -430,8 +677,42 @@
   async function syncNow() {
     if (!sb || !user) return;
     if (!navigator.onLine) { setSync('offline'); return; }
+    await pullSettings();
     await flushDirty();
     await pullDay(cur);
+  }
+
+  function syncedSettings() {
+    const out = { updatedAt: settings.updatedAt || 0 };
+    for (const k of SYNC_KEYS) if (settings[k] != null) out[k] = settings[k];
+    return out;
+  }
+
+  async function pushSettings() {
+    if (!sb || !user || !navigator.onLine) return;
+    const { error } = await sb.from(SETTINGS_TABLE)
+      .upsert({ user_id: user.id, data: syncedSettings(), updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (error) { console.warn(error); setSync('error', error.message); return; }
+    store.set('tb:settingsDirty', false);
+  }
+
+  async function pullSettings() {
+    if (!sb || !user || !navigator.onLine) return;
+    const { data, error } = await sb.from(SETTINGS_TABLE).select('data').maybeSingle();
+    if (error) { console.warn(error); return; }
+    const remote = data?.data;
+    if (remote && (remote.updatedAt || 0) > (settings.updatedAt || 0)) {
+      const local = { ...settings };
+      for (const k of SYNC_KEYS) delete local[k];
+      settings = { ...DEFAULTS, ...local, ...remote };
+      store.set('tb:settings', settings);
+      store.set('tb:settingsDirty', false);
+      renderSlots();
+      renderGcalInfo();
+      loadEvents();
+    } else if (store.get('tb:settingsDirty', false) || (!remote && settings.updatedAt)) {
+      await pushSettings();
+    }
   }
 
   async function flushDirty() {
@@ -600,7 +881,12 @@
     }));
 
     const dlg = $('#settings');
-    const openSettings = () => { fillSettings(); renderSyncInfo(); dlg.showModal(); };
+    const openSettings = () => { fillSettings(); renderSyncInfo(); renderGcalInfo(); $('#gcalUrlInput').value = settings.gcalUrl || ''; dlg.showModal(); };
+    $('#gcalCopy').addEventListener('click', copyGcalCode);
+    $('#gcalConnect').addEventListener('click', gcalConnect);
+    $('#gcalUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); gcalConnect(); } });
+    $('#gcalRefresh').addEventListener('click', async () => { await loadEvents(true); if (gcalStatus.state === 'ok') toast('일정을 새로 불러왔어요'); });
+    $('#gcalOff').addEventListener('click', gcalDisconnect);
     $('#settingsBtn').addEventListener('click', openSettings);
     $('#syncBtn').addEventListener('click', openSettings);
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
@@ -609,7 +895,7 @@
     $('#sbSave').addEventListener('click', () => {
       settings.supabaseUrl = $('#sbUrl').value.trim();
       settings.supabaseKey = $('#sbKey').value.trim();
-      saveSettings();
+      saveSettings(false);
       location.reload();
     });
     $('#loginBtn').addEventListener('click', () => doAuth('login'));
@@ -629,6 +915,7 @@
       // 앱으로 돌아왔을 때 날짜가 바뀌었으면 오늘로 이동하지는 않고 '지금' 표시만 갱신
       markNow();
       syncNow();
+      loadEvents();
     });
     window.addEventListener('pagehide', () => { flushDirty(); });
 
@@ -643,9 +930,11 @@
     let tab = null;
     try { tab = sessionStorage.getItem('tb:tab'); } catch { /* ignore */ }
     setTab(tab || (isEmptyDay(day) ? 'plan' : 'time'));
+    pruneGcalCache();
     render();
     setTimeout(() => scrollToNow(false), 0);
     setInterval(markNow, 30 * 1000);
+    loadEvents();
     initSync();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));

@@ -56,6 +56,7 @@
           <h2>타임박스 <span class="hint">할 일을 시간에 배치하세요</span></h2>
           <button id="nowBtn" class="chip-btn" type="button">지금</button>
         </div>
+        <div id="calStrip" class="cal-strip" hidden></div>
         <div id="slots" class="slots"></div>
       </div>
     </section>
@@ -136,6 +137,34 @@
           <div class="btn-row">
             <button type="button" class="btn" id="syncNowBtn">지금 동기화</button>
             <button type="button" class="btn" id="logoutBtn">로그아웃</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h3>구글 캘린더</h3>
+        <p class="msg" id="gcalInfo"></p>
+        <div id="gcalSetup">
+          <ol class="steps">
+            <li>
+              <span><b>코드 복사</b>를 눌러요. 이 앱 전용 비밀 키가 들어 있어요.</span>
+              <button type="button" class="btn" id="gcalCopy">코드 복사</button>
+            </li>
+            <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com 새 프로젝트</a>를 열고, 원래 있던 코드를 지운 뒤 붙여넣고 저장(Ctrl+S)해요.</li>
+            <li><b>배포 → 새 배포 → 유형: 웹 앱</b>을 고르고 실행: <b>나</b>, 액세스 권한: <b>모든 사용자</b>로 배포해요. 권한 요청이 나오면 허용해요.</li>
+            <li>나온 <b>웹 앱 URL</b>을 아래에 붙여넣고 연결을 눌러요.</li>
+          </ol>
+          <textarea id="gcalCode" class="code-box" readonly hidden aria-label="Apps Script 코드"></textarea>
+          <div class="field-stack">
+            <input id="gcalUrlInput" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="btn-row"><button type="button" class="btn primary" id="gcalConnect">연결</button></div>
+          <p class="msg" id="gcalMsg"></p>
+        </div>
+        <div id="gcalOn" hidden>
+          <div class="btn-row">
+            <button type="button" class="btn" id="gcalRefresh">일정 새로고침</button>
+            <button type="button" class="btn" id="gcalOff">연결 해제</button>
           </div>
         </div>
       </section>

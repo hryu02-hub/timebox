@@ -210,6 +210,41 @@ input[type="text"].bare {
 .slot.now + .slot { border-top-color: transparent; }
 .slot.now .slot-time { color: var(--accent); font-weight: 700; }
 
+/* ---------- google calendar events ---------- */
+.slot-main { display: flex; flex-direction: column; min-width: 0; }
+.ev-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px; }
+.ev-list:not(:empty) { padding-top: 6px; }
+.ev {
+  --ev: var(--accent);
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  height: 24px; padding: 0 8px; border: 0; border-radius: 6px;
+  background: color-mix(in srgb, var(--ev) 16%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--ev);
+  font-size: 12px; font-weight: 600; color: var(--text); text-align: left;
+}
+.ev-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ev-time { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+.slot.busy::after {
+  content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--ev, var(--accent)); opacity: .55;
+}
+.slot.busy:has(+ .slot.busy)::after { bottom: -1px; }
+.cal-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 8px 8px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+}
+.cal-strip[hidden] { display: none; }
+.cal-label { font-size: 13px; }
+
+.steps { margin: 4px 0 12px; padding-left: 20px; display: grid; gap: 8px; font-size: 13px; color: var(--text); }
+.steps li span { display: block; margin-bottom: 6px; }
+.steps a { color: var(--accent); }
+.code-box {
+  width: 100%; height: 160px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface-2); padding: 10px; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--text);
+}
+#gcalMsg { color: var(--muted); margin-top: 8px; }
+
 /* ---------- review ---------- */
 .label-sm { font-size: 12.5px; color: var(--muted); margin: 0 0 8px; }
 .rating { display: flex; gap: 6px; margin-bottom: 14px; }

@@ -50,3 +50,28 @@ $$;
 
 revoke all on function public.timebox_upsert(date, jsonb) from public, anon;
 grant execute on function public.timebox_upsert(date, jsonb) to authenticated;
+
+-- 4) 기기 간에 공유하는 설정 (시간표 범위, 구글 캘린더 연결 정보) — 사용자당 한 줄
+create table if not exists public.timebox_settings (
+  user_id    uuid        primary key default auth.uid() references auth.users (id) on delete cascade,
+  data       jsonb       not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+revoke all on table public.timebox_settings from anon, public;
+grant select, insert, update, delete on table public.timebox_settings to authenticated;
+alter table public.timebox_settings enable row level security;
+
+drop policy if exists "timebox settings select own" on public.timebox_settings;
+drop policy if exists "timebox settings insert own" on public.timebox_settings;
+drop policy if exists "timebox settings update own" on public.timebox_settings;
+drop policy if exists "timebox settings delete own" on public.timebox_settings;
+
+create policy "timebox settings select own" on public.timebox_settings
+  for select to authenticated using ((select auth.uid()) = user_id);
+create policy "timebox settings insert own" on public.timebox_settings
+  for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "timebox settings update own" on public.timebox_settings
+  for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "timebox settings delete own" on public.timebox_settings
+  for delete to authenticated using ((select auth.uid()) = user_id);
