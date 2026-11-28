@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101217" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Brain Dump, Top 3, 타임박스로 하루를 설계하는 플래너">
+  <title>타임박스 플래너</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+</head>
+<body data-tab="time">
+  <header class="topbar">
+    <div class="brand"><img src="icons/icon-192.png" alt="" width="24" height="24">타임박스 플래너</div>
+    <div class="datenav">
+      <button id="prevDay" class="icon-btn" type="button" aria-label="이전 날">&#8249;</button>
+      <button id="dateLabel" class="date-label" type="button" aria-label="날짜 선택"></button>
+      <input type="date" id="datePicker" class="date-picker" tabindex="-1" aria-hidden="true">
+      <button id="nextDay" class="icon-btn" type="button" aria-label="다음 날">&#8250;</button>
+    </div>
+    <div class="actions">
+      <button id="todayBtn" class="chip-btn" type="button">오늘</button>
+      <button id="syncBtn" class="icon-btn sync-btn" type="button" aria-label="동기화 상태"><span class="dot" id="syncDot" data-state="off"></span></button>
+      <button id="settingsBtn" class="icon-btn" type="button" aria-label="설정">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="progress" id="progress"></div>
+
+  <main class="layout">
+    <section class="pane pane-plan" aria-label="계획">
+      <div class="card">
+        <h2>오늘의 Top 3 <span class="hint">오늘 이것만은 끝낸다</span></h2>
+        <ol class="top3" id="top3"></ol>
+      </div>
+      <div class="card">
+        <h2>Brain Dump <span class="hint">떠오르는 건 전부 여기에</span></h2>
+        <form id="brainForm" class="brain-form" autocomplete="off">
+          <input id="brainInput" type="text" placeholder="할 일, 생각, 메모…" enterkeyhint="done" aria-label="Brain Dump에 추가">
+          <button type="submit">추가</button>
+        </form>
+        <ul id="brainList" class="brain-list"></ul>
+        <button id="carryBtn" class="text-btn" type="button">↩ 전날 못 끝낸 일 가져오기</button>
+      </div>
+    </section>
+
+    <section class="pane pane-time" aria-label="타임박스">
+      <div class="card card-time">
+        <div class="card-head">
+          <h2>타임박스 <span class="hint">할 일을 시간에 배치하세요</span></h2>
+          <button id="nowBtn" class="chip-btn" type="button">지금</button>
+        </div>
+        <div id="slots" class="slots"></div>
+      </div>
+    </section>
+
+    <section class="pane pane-review" aria-label="회고">
+      <div class="card">
+        <h2>오늘의 회고</h2>
+        <p class="label-sm">오늘 만족도</p>
+        <div class="rating" id="rating"></div>
+        <textarea id="reviewText" placeholder="잘한 점&#10;아쉬운 점&#10;내일 바꿀 점"></textarea>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="화면 전환">
+    <button type="button" data-tab="plan">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>
+      계획
+    </button>
+    <button type="button" data-tab="time">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9.5h17M3.5 15h17M8.5 3.5v17"/></svg>
+      타임박스
+    </button>
+    <button type="button" data-tab="review">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>
+      회고
+    </button>
+  </nav>
+
+  <datalist id="taskOptions"></datalist>
+
+  <dialog id="settings">
+    <form method="dialog" class="sheet">
+      <div class="sheet-head">
+        <h2>설정</h2>
+        <button class="icon-btn" value="close" aria-label="닫기">&#10005;</button>
+      </div>
+
+      <section>
+        <h3>시간표</h3>
+        <div class="row3">
+          <label>시작<select id="setStart"></select></label>
+          <label>끝<select id="setEnd"></select></label>
+          <label>단위
+            <select id="setStep">
+              <option value="15">15분</option>
+              <option value="30">30분</option>
+              <option value="60">60분</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <h3>동기화</h3>
+        <p class="msg" id="syncInfo"></p>
+        <div id="sbConfig" hidden>
+          <p class="muted-sm">Supabase 프로젝트의 URL과 공개 키를 입력하세요. config.js에 넣어두면 기기마다 입력하지 않아도 돼요.</p>
+          <div class="field-stack">
+            <input id="sbUrl" type="url" placeholder="https://xxxx.supabase.co" autocomplete="off" spellcheck="false">
+            <input id="sbKey" type="text" placeholder="anon 또는 publishable key" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="btn-row"><button type="button" class="btn primary" id="sbSave">저장하고 연결</button></div>
+        </div>
+        <div id="authOut" hidden>
+          <div class="field-stack">
+            <input id="authEmail" type="email" placeholder="이메일" autocomplete="email">
+            <input id="authPass" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password">
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn primary" id="loginBtn">로그인</button>
+            <button type="button" class="btn" id="signupBtn">처음이면 가입</button>
+          </div>
+          <p class="msg" id="authMsg"></p>
+        </div>
+        <div id="authIn" hidden>
+          <p class="msg"><span id="authWho"></span> 계정으로 로그인됨</p>
+          <div class="btn-row">
+            <button type="button" class="btn" id="syncNowBtn">지금 동기화</button>
+            <button type="button" class="btn" id="logoutBtn">로그아웃</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h3>백업</h3>
+        <p class="muted-sm">이 기기에 저장된 모든 기록을 파일로 내보내거나 불러와요.</p>
+        <div class="btn-row">
+          <button type="button" class="btn" id="exportBtn">내보내기</button>
+          <button type="button" class="btn" id="importBtn">가져오기</button>
+          <input type="file" id="importFile" accept="application/json,.json" hidden>
+        </div>
+      </section>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
