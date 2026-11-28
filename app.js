@@ -303,23 +303,185 @@
     for (const key of slotKeys()) {
       const data = day.slots[key] || { text: '', done: false };
       const isHour = key.endsWith(':00');
-      const row = el('div', { class: 'slot' + (isHour ? ' hour' : '') + (data.done ? ' done' : ''), dataset: { key } });
+      const filled = !!(data.text || '').trim();
+      const row = el('div', { class: 'slot' + (isHour ? ' hour' : '') + (data.done ? ' done' : '') + (filled ? ' filled' : ''), dataset: { key } });
       const input = el('input', {
         type: 'text', class: 'slot-input', value: data.text || '', list: 'taskOptions',
         enterkeyhint: 'next', autocomplete: 'off', 'aria-label': `${key} 할 일`, dataset: { k: 'slot' + key },
       });
-      input.addEventListener('input', () => { setSlot(key, { text: input.value }); tagSlot(row, input.value); });
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); row.nextElementSibling?.querySelector('.slot-input')?.focus(); }
+      input.addEventListener('input', () => {
+        setSlot(key, { text: input.value });
+        tagSlot(row, input.value);
+        row.classList.toggle('filled', !!input.value.trim());
+        layoutBlocks();
       });
-      const cb = check(!!data.done, (v) => { setSlot(key, { done: v }); row.classList.toggle('done', v); }, `${key} 완료`);
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        let next = row.nextElementSibling;
+        while (next && next.classList.contains('blk-cont')) next = next.nextElementSibling; // 늘린 블록 안쪽 칸은 건너뛰기
+        next?.querySelector('.slot-input')?.focus();
+      });
+      const cb = check(!!data.done, (v) => { setSlot(key, { done: v }); row.classList.toggle('done', v); layoutBlocks(); }, `${key} 완료`);
       const main = el('div', { class: 'slot-main' }, el('div', { class: 'ev-list' }), input);
-      row.append(el('span', { class: 'slot-time' }, isHour ? key : key.slice(2)), main, cb);
+      const handle = el('span', { class: 'ext-handle', title: '끌어서 시간 늘리기/줄이기', 'aria-hidden': 'true' }, el('i'), el('b', { class: 'ext-tip' }));
+      handle.addEventListener('pointerdown', (e) => startExtend(e, handle));
+      row.append(el('span', { class: 'slot-time' }, isHour ? key : key.slice(2)), main, cb, handle);
       tagSlot(row, data.text);
       box.append(row);
     }
+    layoutBlocks();
     markNow();
     paintEvents();
+  }
+
+  // ---------- 형광펜처럼 늘리는 블록 ----------
+  // 블록은 시작 칸에만 저장돼요: slots['10:00'] = { text, done, dur: 90 } (분 단위)
+  const blockDur = (s) => Math.max(settings.step, Number(s?.dur) || settings.step);
+  function fmtDur(m) {
+    const h = Math.floor(m / 60);
+    const mm = m % 60;
+    return [h ? `${h}시간` : '', mm ? `${mm}분` : ''].filter(Boolean).join(' ');
+  }
+
+  // 시작 칸(head) 뒤로 이어 붙일 수 있는 칸들: 비어 있거나 같은 이름이 적힌 연속된 칸
+  function extendableRows(rows, hi) {
+    const head = rows[hi];
+    const text = (day.slots[head.dataset.key]?.text || '').trim();
+    const out = [];
+    for (let j = hi + 1; j < rows.length; j++) {
+      const r = rows[j];
+      if (keyToMin(r.dataset.key) !== keyToMin(rows[j - 1].dataset.key) + settings.step) break;
+      const own = day.slots[r.dataset.key];
+      const ownText = (own?.text || '').trim();
+      if (ownText && ownText !== text) break;
+      out.push(r);
+    }
+    return out;
+  }
+
+  function layoutBlocks() {
+    const rows = $$('#slots .slot');
+    rows.forEach((r) => {
+      r.classList.remove('blk', 'blk-head', 'blk-cont', 'blk-end', 'blk-done');
+      r.style.removeProperty('--hl');
+      r.querySelector('.dur')?.remove();
+      if (!r.classList.contains('filled')) r.classList.remove('p1', 'p2', 'p3');
+    });
+    for (let i = 0; i < rows.length; i++) {
+      const head = rows[i];
+      const s = day.slots[head.dataset.key];
+      if (!s || !(s.text || '').trim()) continue;
+      const end = keyToMin(head.dataset.key) + blockDur(s);
+      const covered = extendableRows(rows, i).filter((r) => keyToMin(r.dataset.key) < end);
+      if (!covered.length) continue;
+      const p = priorityOf(s.text);
+      const all = [head, ...covered];
+      all.forEach((r) => {
+        r.classList.add('blk');
+        r.style.setProperty('--hl', p ? `var(--p${p})` : 'var(--marker)');
+        if (s.done) r.classList.add('blk-done');
+      });
+      covered.forEach((r) => { r.classList.add('blk-cont'); r.classList.remove('p1', 'p2', 'p3'); if (p) r.classList.add('p' + p); });
+      head.classList.add('blk-head');
+      all[all.length - 1].classList.add('blk-end');
+      head.append(el('span', { class: 'dur' }, fmtDur(covered.length * settings.step + settings.step)));
+      i += covered.length;
+    }
+  }
+
+  function scrollArea() {
+    const box = $('#slots');
+    if (getComputedStyle(box).overflowY !== 'visible' && box.scrollHeight > box.clientHeight + 1) {
+      const r = box.getBoundingClientRect();
+      return { by: (v) => { box.scrollTop += v; }, top: r.top, bottom: r.bottom };
+    }
+    const tabbar = $('.tabbar');
+    const tb = tabbar && getComputedStyle(tabbar).display !== 'none' ? tabbar.getBoundingClientRect().height : 0;
+    return { by: (v) => window.scrollBy(0, v), top: $('.topbar').getBoundingClientRect().bottom, bottom: window.innerHeight - tb };
+  }
+
+  function startExtend(e, handle) {
+    if (e.button > 0) return;
+    const endRow = handle.closest('.slot');
+    let head = endRow;
+    while (head && head.classList.contains('blk-cont')) head = head.previousElementSibling;
+    const s = head && day.slots[head.dataset.key];
+    if (!s || !(s.text || '').trim()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    document.activeElement?.blur?.();
+
+    const rows = $$('#slots .slot');
+    const cand = [head, ...extendableRows(rows, rows.indexOf(head))];
+    const startMin = keyToMin(head.dataset.key);
+    const step = settings.step;
+    const origDur = blockDur(s);
+    const hadDur = 'dur' in s;
+    let curDur = origDur;
+    let lastY = e.clientY;
+    let raf = 0;
+    const tip = handle.querySelector('.ext-tip');
+    handle.classList.add('dragging');
+    document.body.classList.add('extending');
+
+    const update = () => {
+      // 손가락/마우스가 있는 칸까지 늘리기 (칸의 위쪽 40%를 넘으면 그 칸 포함)
+      let n = 0;
+      for (let k = 0; k < cand.length; k++) {
+        const r = cand[k].getBoundingClientRect();
+        if (lastY >= r.top + r.height * 0.4) n = k;
+      }
+      const dur = (n + 1) * step;
+      if (dur !== curDur) { curDur = dur; s.dur = dur; layoutBlocks(); }
+      const target = cand[n].getBoundingClientRect();
+      const origin = endRow.getBoundingClientRect();
+      handle.style.transform = `translate(-50%, ${target.bottom - origin.bottom}px)`;
+      tip.textContent = `${minToKey(startMin)}–${minToKey(startMin + curDur)} · ${fmtDur(curDur)}`;
+    };
+    const tick = () => {
+      const area = scrollArea();
+      const edge = 56;
+      let v = 0;
+      // 가장자리에 가까울수록 빨라지되, 원하는 칸에서 멈추기 쉽게 천천히
+      if (lastY > area.bottom - edge) v = Math.min(9, (lastY - (area.bottom - edge)) / 6 + 1.5);
+      else if (lastY < area.top + edge) v = -Math.min(9, ((area.top + edge) - lastY) / 6 + 1.5);
+      if (v) { area.by(v); update(); }
+      raf = requestAnimationFrame(tick);
+    };
+    const finish = (commit) => {
+      cancelAnimationFrame(raf);
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onCancel);
+      handle.classList.remove('dragging');
+      handle.style.transform = '';
+      document.body.classList.remove('extending');
+      if (!commit || curDur === origDur) {
+        if (hadDur) s.dur = origDur; else delete s.dur;
+        layoutBlocks();
+        return;
+      }
+      // 같은 이름으로 따로 적어둔 칸은 블록에 합치기
+      const text = s.text.trim();
+      for (const r of rows) {
+        const m = keyToMin(r.dataset.key);
+        if (m > startMin && m < startMin + curDur && (day.slots[r.dataset.key]?.text || '').trim() === text) delete day.slots[r.dataset.key];
+      }
+      if (curDur === step) delete s.dur; else s.dur = curDur;
+      touch();
+      renderSlots();
+      toast(`${minToKey(startMin)}–${minToKey(startMin + curDur)} · ${fmtDur(curDur)}`);
+    };
+    const onMove = (ev) => { lastY = ev.clientY; update(); };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onCancel);
+    update();
+    raf = requestAnimationFrame(tick);
   }
 
   function setSlot(key, patch) {
@@ -339,7 +501,10 @@
     const p = priorityOf(text);
     if (p) row.classList.add('p' + p);
   }
-  function retagSlots() { $$('#slots .slot').forEach((r) => tagSlot(r, r.querySelector('.slot-input').value)); }
+  function retagSlots() {
+    $$('#slots .slot').forEach((r) => tagSlot(r, r.querySelector('.slot-input').value));
+    layoutBlocks();
+  }
 
   function markNow() {
     $$('#slots .slot.now').forEach((r) => r.classList.remove('now'));
@@ -754,7 +919,7 @@
             const chip = evChip(ev);
             const input = row.querySelector('.slot-input');
             chip.addEventListener('click', () => {
-              if (input.value.trim()) { toast(`${ev.title} · ${chip.querySelector('.ev-time').textContent}`); return; }
+              if (input.value.trim() || row.classList.contains('blk-cont')) { toast(`${ev.title} · ${chip.querySelector('.ev-time').textContent}`); return; }
               input.value = ev.title;
               input.dispatchEvent(new Event('input'));
               toast('일정을 이 칸에 적었어요');

@@ -17,6 +17,8 @@
   --ok: #2c9a6a;
   --warn: #d4950f;
   --err: #d0442c;
+  --marker: #ffd43b;
+  --marker-mix: 34%;
   --radius: 14px;
   --shadow: 0 1px 2px rgba(20, 20, 30, .04), 0 6px 20px rgba(20, 20, 30, .05);
   --font: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
@@ -44,6 +46,8 @@
     --ok: #4cc493;
     --warn: #f2b843;
     --err: #ff6b55;
+    --marker: #e8c23a;
+    --marker-mix: 24%;
     --shadow: none;
   }
 }
@@ -210,6 +214,54 @@ input[type="text"].bare {
 .slot.now { background: var(--accent-soft); border-radius: 10px; border-top-color: transparent; }
 .slot.now + .slot { border-top-color: transparent; }
 .slot.now .slot-time { color: var(--accent); font-weight: 700; }
+
+/* ---------- highlighter blocks (끌어서 늘리기) ---------- */
+.slots { padding-bottom: 14px; }
+.slot.blk { background: color-mix(in srgb, var(--hl, var(--marker)) var(--marker-mix), transparent); }
+.slot.blk.blk-done { background: color-mix(in srgb, var(--hl, var(--marker)) 12%, transparent); }
+.slot.blk-head { border-radius: 10px 10px 0 0; }
+.slot.blk-end { border-radius: 0 0 10px 10px; }
+.slot.blk-cont { border-top-color: transparent; }
+.slot.blk-cont .slot-input,
+.slot.blk-cont .check { visibility: hidden; }
+.slot.blk-head .slot-input { padding-right: 92px; }
+.slot.blk-head.done .slot-input { text-decoration: line-through; }
+.slot.now.blk { box-shadow: inset 0 0 0 2px var(--accent); }
+.dur {
+  position: absolute; right: 38px; top: 12px; z-index: 1; pointer-events: none;
+  font-size: 11px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;
+  padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+
+.ext-handle {
+  display: none; position: absolute; left: 50%; bottom: -8px; z-index: 4;
+  transform: translateX(-50%);
+  width: 40px; height: 16px; border-radius: 8px;
+  background: var(--surface); border: 1.5px solid color-mix(in srgb, var(--hl, var(--accent)) 80%, var(--text));
+  align-items: center; justify-content: center;
+  cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+  opacity: .6; transition: opacity .15s, box-shadow .15s;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
+}
+.ext-handle::before { content: ""; position: absolute; inset: -12px -14px; } /* 손가락으로 잡기 쉽게 */
+.ext-handle i {
+  width: 14px; height: 2px; border-radius: 1px; background: currentColor; color: var(--muted);
+  box-shadow: 0 -4px 0 currentColor; transform: translateY(2px);
+}
+.slot.filled:not(.blk) .ext-handle,
+.slot.blk-end .ext-handle { display: flex; }
+.slot.filled:not(.blk) .ext-handle { --hl: var(--accent); }
+.slot:hover .ext-handle, .slot:focus-within .ext-handle, .slot.blk:hover ~ .slot.blk-end .ext-handle { opacity: 1; }
+body.extending, body.extending * { cursor: ns-resize !important; user-select: none !important; }
+body.extending .ext-handle:not(.dragging) { display: none; }
+.ext-handle.dragging { display: flex; opacity: 1; transition: none; box-shadow: 0 4px 14px rgba(0, 0, 0, .22); }
+.ext-tip {
+  display: none; position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+  white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--bg); background: var(--text);
+  padding: 4px 9px; border-radius: 999px; pointer-events: none; font-variant-numeric: tabular-nums;
+}
+.ext-handle.dragging .ext-tip { display: block; }
+@media (hover: none) { .ext-handle { opacity: .85; } }
 
 /* ---------- google calendar events ---------- */
 .slot-main { display: flex; flex-direction: column; min-width: 0; }
@@ -426,7 +478,7 @@ dialog::backdrop { background: rgba(10, 12, 16, .45); }
   .pane-review { grid-area: review; }
   .pane-time { grid-area: time; position: sticky; top: calc(var(--topbar-h) + 12px); }
   .card-time { display: flex; flex-direction: column; max-height: calc(100dvh - var(--topbar-h) - 68px); margin-bottom: 0; }
-  .card-time .slots { overflow-y: auto; flex: 1; margin: 0 -8px; padding: 0 8px; scrollbar-width: thin; }
+  .card-time .slots { overflow-y: auto; flex: 1; margin: 0 -8px; padding: 0 8px 14px; scrollbar-width: thin; }
 
   .viewseg { display: inline-flex; }
   .actions { min-width: 300px; }
