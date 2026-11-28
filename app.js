@@ -8,6 +8,7 @@
   const SUPABASE_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js';
   const TABLE = 'timebox_days';
   const SETTINGS_TABLE = 'timebox_settings';
+  const WEEK_TABLE = 'timebox_weeks';
   // 기기 간에 동기화되는 설정 (Supabase 접속 정보는 기기별이라 제외)
   const SYNC_KEYS = ['start', 'end', 'step', 'gcalUrl', 'gcalKey'];
   const GCAL_FRESH_MS = 5 * 60 * 1000;
@@ -102,10 +103,47 @@
     if (sync) pushSettings();
   }
 
+  // ---------- week data (월요일 시작) ----------
+  const TASK_COLORS = ['#4f7cff', '#e0563a', '#2c9a6a', '#d4950f', '#9b5de5', '#0ea5b7', '#d6458a', '#7a8b2e'];
+  const DAY_SHORT = ['월', '화', '수', '목', '금', '토', '일'];
+  const weekOf = (s) => { const d = parseDate(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return toStr(d); };
+  const weekDays = (ws) => Array.from({ length: 7 }, (_, i) => shiftDate(ws, i));
+  const taskColor = (t) => TASK_COLORS[(Number(t.c) || 0) % TASK_COLORS.length];
+
+  function normalizeWeek(w) {
+    const out = { tasks: [], updatedAt: 0 };
+    if (!w || typeof w !== 'object') return out;
+    out.tasks = Array.isArray(w.tasks) ? w.tasks.map((t, i) => ({
+      id: t.id || uid(),
+      text: String(t.text || ''),
+      day: /^\d{4}-\d{2}-\d{2}$/.test(t.day || '') ? t.day : null,
+      done: !!t.done,
+      c: Number.isInteger(t.c) ? t.c : i,
+    })) : [];
+    out.updatedAt = Number(w.updatedAt) || 0;
+    return out;
+  }
+  const loadWeek = (ws) => normalizeWeek(store.get('tb:week:' + ws, null));
+  const saveWeekLocal = (ws, w) => store.set('tb:week:' + ws, w);
+  function markWeekDirty(ws) { const set = new Set(store.get('tb:wdirty', [])); set.add(ws); store.set('tb:wdirty', [...set]); }
+  function unmarkWeekDirty(ws) { store.set('tb:wdirty', store.get('tb:wdirty', []).filter((x) => x !== ws)); }
+
   let cur = todayStr();
   let day = loadDay(cur);
+  let curWeek = weekOf(cur);
+  let week = loadWeek(curWeek);
+  const isWeekView = () => document.body.dataset.tab === 'week';
 
   let pushTimer = 0;
+  function touchWeek() {
+    week.updatedAt = Date.now();
+    saveWeekLocal(curWeek, week);
+    markWeekDirty(curWeek);
+    updateProgress();
+    if (sb && user) setSync('pending');
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(flushDirty, 1200);
+  }
   function touch() {
     day.updatedAt = Date.now();
     saveDayLocal(cur, day);
@@ -125,11 +163,13 @@
 
     renderHeader();
     renderTop3();
+    renderWeekToday();
     renderBrain();
     renderSlots();
     renderReview();
     refreshOptions();
     updateProgress();
+    if (isWeekView()) renderWeek();
 
     if (focusKey) {
       const n = document.querySelector(`[data-k="${CSS.escape(focusKey)}"]`);
@@ -142,6 +182,20 @@
 
   function renderHeader() {
     const today = todayStr();
+    $$('.viewseg button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.view === 'week') === isWeekView())));
+    if (isWeekView()) {
+      const a = parseDate(curWeek);
+      const b = parseDate(shiftDate(curWeek, 6));
+      const thisWeek = weekOf(today);
+      const rel = curWeek === thisWeek ? '이번 주' : curWeek === shiftDate(thisWeek, -7) ? '지난주' : curWeek === shiftDate(thisWeek, 7) ? '다음 주' : '';
+      const label = $('#dateLabel');
+      label.replaceChildren(`${a.getMonth() + 1}월 ${a.getDate()}일 – ${a.getMonth() === b.getMonth() ? '' : `${b.getMonth() + 1}월 `}${b.getDate()}일`);
+      if (rel) label.append(el('span', { class: 'rel' }, rel));
+      if (a.getFullYear() !== new Date().getFullYear()) label.prepend(`${a.getFullYear()}년 `);
+      $('#todayBtn').disabled = curWeek === thisWeek;
+      document.title = `${a.getMonth() + 1}/${a.getDate()} 주간 · 타임박스 플래너`;
+      return;
+    }
     const d = parseDate(cur);
     const rel = cur === today ? '오늘' : cur === shiftDate(today, -1) ? '어제' : cur === shiftDate(today, 1) ? '내일' : '';
     const label = $('#dateLabel');
@@ -171,7 +225,12 @@
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); (ol.children[i + 1]?.querySelector('input[type=text]') || $('#brainInput')).focus(); }
       });
-      const cb = check(t.done, (v) => { t.done = v; li.classList.toggle('done', v); touch(); }, `Top ${i + 1} 완료`);
+      const cb = check(t.done, (v) => {
+        t.done = v; li.classList.toggle('done', v); touch();
+        // 같은 이름의 주간 태스크도 함께 완료 처리
+        const wt = week.tasks.find((x) => x.text.trim() && x.text.trim() === t.text.trim());
+        if (wt && wt.done !== v) { wt.done = v; touchWeek(); renderWeekToday(); }
+      }, `Top ${i + 1} 완료`);
       li.append(el('span', { class: 'badge' }, String(i + 1)), input, cb);
       ol.append(li);
     });
@@ -337,6 +396,14 @@
       el('span', { class: 'stat-bar' }, el('i', { style: `width:${pct}%` })));
   }
   function updateProgress() {
+    if (isWeekView()) {
+      const tasks = week.tasks.filter((t) => t.text.trim());
+      $('#progress').replaceChildren(
+        stat('주간 태스크', tasks.filter((t) => t.done).length, tasks.length),
+        stat('요일 배치', tasks.filter((t) => t.day).length, tasks.length),
+      );
+      return;
+    }
     const top = day.top3.filter((t) => t.text.trim());
     const slots = Object.values(day.slots).filter((s) => s.text && s.text.trim());
     $('#progress').replaceChildren(
@@ -345,22 +412,201 @@
     );
   }
 
+  let lastDayTab = 'time';
   function setTab(t) {
+    const wasWeek = isWeekView();
     document.body.dataset.tab = t;
+    if (t !== 'week') lastDayTab = t;
     $$('.tabbar button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
     try { sessionStorage.setItem('tb:tab', t); } catch { /* ignore */ }
+    renderHeader();
+    updateProgress();
+    if (t === 'week' && !wasWeek) openWeekView();
   }
 
   function goto(s) {
     if (!s || s === cur) return;
     cur = s;
     day = loadDay(cur);
+    const weekChanged = weekOf(cur) !== curWeek;
+    if (weekChanged) { curWeek = weekOf(cur); week = loadWeek(curWeek); }
     render();
     window.scrollTo({ top: 0 });
     $('#slots').scrollTop = 0;
-    if (cur === todayStr()) setTimeout(() => scrollToNow(false), 0);
+    if (cur === todayStr() && !isWeekView()) setTimeout(() => scrollToNow(false), 0);
     pullDay(cur);
     loadEvents();
+    if (weekChanged) { pullWeek(curWeek); if (isWeekView()) openWeekView(); }
+  }
+
+  // ---------- weekly planner ----------
+  function openWeekView() {
+    renderWeek();
+    pullDays(weekDays(curWeek)).then(() => { if (isWeekView()) renderBoard(); });
+    loadWeekEvents();
+  }
+
+  async function loadWeekEvents(force = false) {
+    if (!gcalReady()) return;
+    const ws = curWeek;
+    await Promise.all(weekDays(ws).map((d) => fetchEvents(d, force)));
+    if (ws === curWeek && isWeekView()) renderBoard();
+  }
+
+  function renderWeek() {
+    renderWeekTasks();
+    renderBoard();
+  }
+
+  function setTaskDay(task, date) {
+    task.day = date;
+    touchWeek();
+    renderWeekTasks();
+    renderBoard();
+    renderWeekToday();
+  }
+
+  function dragTask(node, task) {
+    node.draggable = true;
+    node.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', task.id);
+      e.dataTransfer.effectAllowed = 'move';
+      document.body.classList.add('dragging');
+    });
+    node.addEventListener('dragend', () => document.body.classList.remove('dragging'));
+  }
+  function dropZone(node, date) {
+    node.addEventListener('dragover', (e) => { e.preventDefault(); node.classList.add('drop-over'); });
+    node.addEventListener('dragleave', () => node.classList.remove('drop-over'));
+    node.addEventListener('drop', (e) => {
+      e.preventDefault();
+      node.classList.remove('drop-over');
+      const task = week.tasks.find((t) => t.id === e.dataTransfer.getData('text/plain'));
+      if (task) setTaskDay(task, date);
+    });
+  }
+
+  function renderWeekTasks() {
+    const ul = $('#weekTasks');
+    ul.replaceChildren();
+    if (!week.tasks.length) {
+      ul.append(el('li', { class: 'empty' }, '이번 주에 끝낼 큰 일을 적고, 아래 요일 버튼으로 언제 할지 정해보세요.'));
+      return;
+    }
+    const days = weekDays(curWeek);
+    const today = todayStr();
+    week.tasks.forEach((task) => {
+      const li = el('li', { class: 'wtask' + (task.done ? ' done' : ''), style: `--tc:${taskColor(task)}` });
+      const handle = el('span', { class: 'wdot', title: '끌어서 요일에 놓기', 'aria-hidden': 'true' });
+      dragTask(handle, task);
+      const cb = check(task.done, (v) => { task.done = v; li.classList.toggle('done', v); touchWeek(); renderBoard(); renderWeekToday(); }, '완료');
+      const input = el('input', { type: 'text', class: 'bare', value: task.text, 'aria-label': '주간 태스크', dataset: { k: 'wt' + task.id } });
+      input.addEventListener('input', () => { task.text = input.value; touchWeek(); renderBoard(); renderWeekToday(); });
+      const del = el('button', {
+        type: 'button', class: 'mini-btn del', title: '삭제', 'aria-label': '삭제',
+        onclick: () => { week.tasks = week.tasks.filter((x) => x !== task); touchWeek(); renderWeek(); renderWeekToday(); },
+      }, '✕');
+      const pick = el('div', { class: 'day-pick', role: 'group', 'aria-label': '요일 선택' },
+        ...days.map((d, i) => el('button', {
+          type: 'button',
+          class: 'dp' + (task.day === d ? ' on' : '') + (d === today ? ' is-today' : '') + (i >= 5 ? ' weekend' : ''),
+          'aria-pressed': String(task.day === d),
+          title: `${parseDate(d).getMonth() + 1}/${parseDate(d).getDate()} (${DAY_SHORT[i]})`,
+          onclick: () => setTaskDay(task, task.day === d ? null : d),
+        }, DAY_SHORT[i])));
+      li.append(handle, cb, input, del, pick);
+      ul.append(li);
+    });
+  }
+
+  function dayLoad(events) {
+    // 시간이 정해진 일정의 총 길이(분)
+    return events.filter((e) => !e.allDay).reduce((sum, e) => sum + Math.max(0, e.endMin - e.startMin), 0);
+  }
+
+  function renderBoard() {
+    const board = $('#weekBoard');
+    board.replaceChildren();
+    const today = todayStr();
+    const days = weekDays(curWeek);
+    days.forEach((d, i) => {
+      const dt = parseDate(d);
+      const col = el('div', { class: 'wday' + (d === today ? ' today' : '') + (d < today ? ' past' : '') + (i >= 5 ? ' weekend' : ''), dataset: { date: d } });
+      dropZone(col, d);
+
+      const head = el('button', { type: 'button', class: 'wday-head', title: '이 날 계획 열기', onclick: () => { goto(d); setTab('plan'); window.scrollTo({ top: 0 }); } },
+        el('span', { class: 'wd' }, DAY_SHORT[i]),
+        el('span', { class: 'wdate' }, `${dt.getMonth() + 1}/${dt.getDate()}`));
+      if (d === today) head.append(el('span', { class: 'rel' }, '오늘'));
+      col.append(head);
+
+      const events = gcalReady() ? (gcalCached(d)?.events || []) : [];
+      if (gcalReady()) {
+        const mins = dayLoad(events);
+        const pct = Math.min(100, Math.round((mins / (8 * 60)) * 100));
+        col.append(el('div', { class: 'load', title: '8시간 기준 일정 비율' },
+          el('span', { class: 'load-bar' }, el('i', { style: `width:${pct}%` })),
+          el('span', { class: 'load-text' }, mins ? `일정 ${Math.round((mins / 60) * 10) / 10}시간` : '일정 없음')));
+      }
+
+      const tasks = week.tasks.filter((t) => t.day === d && t.text.trim());
+      const taskBox = el('div', { class: 'wtasks' });
+      tasks.forEach((t) => {
+        const chip = el('div', { class: 'wchip' + (t.done ? ' done' : ''), style: `--tc:${taskColor(t)}`, title: '눌러서 완료 표시 · 끌어서 다른 요일로' }, t.text);
+        dragTask(chip, t);
+        chip.addEventListener('click', () => { t.done = !t.done; touchWeek(); renderWeekTasks(); renderBoard(); renderWeekToday(); });
+        taskBox.append(chip);
+      });
+      col.append(taskBox);
+
+      const top3 = loadDay(d).top3.map((t, n) => ({ ...t, n })).filter((t) => t.text.trim());
+      const onlyTop3 = top3.filter((t) => !tasks.some((w) => w.text.trim() === t.text.trim()));
+      if (onlyTop3.length) {
+        col.append(el('ul', { class: 'wtop3' }, ...onlyTop3.map((t) => el('li', { class: `p${t.n + 1}` + (t.done ? ' done' : '') }, el('span', { class: 'badge sm' }, String(t.n + 1)), el('span', {}, t.text)))));
+      }
+
+      if (events.length) {
+        const MAX = 4;
+        const list = el('ul', { class: 'wevents' });
+        events.slice(0, MAX).forEach((e) => list.append(el('li', { style: `--ev:${/^#[0-9a-f]{3,8}$/i.test(e.color || '') ? e.color : 'var(--accent)'}` },
+          el('span', { class: 'et' }, e.allDay ? '종일' : fmtMin(e.startMin)), el('span', { class: 'en' }, e.title))));
+        if (events.length > MAX) list.append(el('li', { class: 'more' }, `+${events.length - MAX}개 더`));
+        col.append(list);
+      }
+
+      if (!tasks.length && !onlyTop3.length && !events.length) col.append(el('p', { class: 'wempty' }, '비어 있음'));
+      board.append(col);
+    });
+  }
+
+  // 하루 화면: 오늘로 배치된 주간 태스크
+  function renderWeekToday() {
+    const card = $('#weekTodayCard');
+    const tasks = week.tasks.filter((t) => t.day === cur && t.text.trim());
+    const unassigned = week.tasks.filter((t) => !t.day && t.text.trim() && !t.done).length;
+    card.hidden = !tasks.length && !unassigned;
+    const ul = $('#weekToday');
+    ul.replaceChildren();
+    tasks.forEach((t) => {
+      const inTop = day.top3.some((x) => x.text.trim() === t.text.trim());
+      const li = el('li', { class: 'brain-item wt-today' + (t.done ? ' done' : ''), style: `--tc:${taskColor(t)}` });
+      const cb = check(t.done, (v) => { t.done = v; li.classList.toggle('done', v); touchWeek(); }, '완료');
+      li.append(cb, el('span', { class: 'wt-text' }, el('span', { class: 'wdot sm' }), t.text),
+        el('button', {
+          type: 'button', class: 'mini-btn' + (inTop ? ' on' : ''), title: inTop ? '이미 Top 3에 있어요' : 'Top 3로 올리기', 'aria-label': 'Top 3로 올리기',
+          onclick: () => {
+            if (inTop) { toast('이미 Top 3에 있어요'); return; }
+            const i = day.top3.findIndex((x) => !x.text.trim());
+            if (i < 0) { toast('Top 3가 이미 가득 찼어요'); return; }
+            day.top3[i] = { text: t.text, done: t.done };
+            touch(); renderTop3(); renderWeekToday(); refreshOptions(); retagSlots();
+            toast(`Top ${i + 1}에 올렸어요`);
+          },
+        }, '★'));
+      ul.append(li);
+    });
+    if (!tasks.length) ul.append(el('li', { class: 'empty' }, '오늘로 배치한 주간 태스크가 없어요.'));
+    $('#weekUnassigned').textContent = unassigned ? `요일을 정하지 않은 태스크 ${unassigned}개` : '';
   }
 
   // ---------- google calendar (Apps Script, 읽기 전용) ----------
@@ -680,6 +926,41 @@
     await pullSettings();
     await flushDirty();
     await pullDay(cur);
+    await pullWeek(curWeek);
+    if (isWeekView()) { await pullDays(weekDays(curWeek)); renderBoard(); }
+  }
+
+  async function pullWeek(ws) {
+    if (!sb || !user || !navigator.onLine) return;
+    const { data, error } = await sb.from(WEEK_TABLE).select('data').eq('week_start', ws).maybeSingle();
+    if (error) { console.warn(error); return; }
+    if (!data) return;
+    const remote = normalizeWeek(data.data);
+    if (remote.updatedAt > loadWeek(ws).updatedAt) {
+      saveWeekLocal(ws, remote);
+      unmarkWeekDirty(ws);
+      if (ws === curWeek) {
+        week = remote;
+        renderWeekToday();
+        updateProgress();
+        if (isWeekView()) renderWeek();
+      }
+    }
+  }
+
+  // 주간 보드에 각 날짜의 Top 3를 보여주려고 여러 날을 한 번에 받아와요
+  async function pullDays(dates) {
+    if (!sb || !user || !navigator.onLine || !dates.length) return;
+    const { data, error } = await sb.from(TABLE).select('day, data').in('day', dates);
+    if (error) { console.warn(error); return; }
+    for (const row of data || []) {
+      const remote = normalize(row.data);
+      if (remote.updatedAt > loadDay(row.day).updatedAt) {
+        saveDayLocal(row.day, remote);
+        unmarkDirty(row.day);
+        if (row.day === cur) { day = remote; render(); }
+      }
+    }
   }
 
   function syncedSettings() {
@@ -720,7 +1001,8 @@
     if (!navigator.onLine) { setSync('offline'); return; }
     if (flushing) { flushAgain = true; return; }
     const dates = store.get('tb:dirty', []);
-    if (!dates.length) { if (syncState !== 'error') setSync('ok'); return; }
+    const weeks = store.get('tb:wdirty', []);
+    if (!dates.length && !weeks.length) { if (syncState !== 'error') setSync('ok'); return; }
 
     flushing = true;
     setSync('syncing');
@@ -732,10 +1014,16 @@
       if (error) { failed = error; break; }
       if (loadDay(s).updatedAt === snap.updatedAt) unmarkDirty(s);
     }
+    for (const ws of failed ? [] : weeks) {
+      const snap = loadWeek(ws);
+      const { error } = await sb.rpc('timebox_week_upsert', { p_week: ws, p_data: snap });
+      if (error) { failed = error; break; }
+      if (loadWeek(ws).updatedAt === snap.updatedAt) unmarkWeekDirty(ws);
+    }
     flushing = false;
 
     if (failed) { console.warn(failed); setSync('error', failed.message); return; }
-    if (flushAgain || store.get('tb:dirty', []).length) {
+    if (flushAgain || store.get('tb:dirty', []).length || store.get('tb:wdirty', []).length) {
       flushAgain = false;
       setSync('pending');
       clearTimeout(pushTimer);
@@ -788,8 +1076,12 @@
   // ---------- backup ----------
   function exportData() {
     const days = {};
-    for (const k of store.keys()) if (k.startsWith('tb:day:')) days[k.slice(7)] = store.get(k, null);
-    const blob = new Blob([JSON.stringify({ app: 'timebox', version: 1, exportedAt: new Date().toISOString(), days }, null, 2)], { type: 'application/json' });
+    const weeks = {};
+    for (const k of store.keys()) {
+      if (k.startsWith('tb:day:')) days[k.slice(7)] = store.get(k, null);
+      if (k.startsWith('tb:week:')) weeks[k.slice(8)] = store.get(k, null);
+    }
+    const blob = new Blob([JSON.stringify({ app: 'timebox', version: 2, exportedAt: new Date().toISOString(), days, weeks }, null, 2)], { type: 'application/json' });
     const a = el('a', { href: URL.createObjectURL(blob), download: `timebox-backup-${todayStr()}.json` });
     document.body.append(a);
     a.click();
@@ -813,7 +1105,18 @@
           n++;
         }
       }
+      const weeks = json && typeof json.weeks === 'object' ? json.weeks : {};
+      for (const [ws, w] of Object.entries(weeks)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(ws)) continue;
+        const incoming = normalizeWeek(w);
+        if (incoming.updatedAt >= loadWeek(ws).updatedAt) {
+          incoming.updatedAt = Math.max(incoming.updatedAt, 1);
+          saveWeekLocal(ws, incoming);
+          markWeekDirty(ws);
+        }
+      }
       day = loadDay(cur);
+      week = loadWeek(curWeek);
       render();
       toast(`${n}일치 기록을 가져왔어요`);
       flushDirty();
@@ -845,9 +1148,28 @@
 
   // ---------- init ----------
   function bind() {
-    $('#prevDay').addEventListener('click', () => goto(shiftDate(cur, -1)));
-    $('#nextDay').addEventListener('click', () => goto(shiftDate(cur, 1)));
+    $('#prevDay').addEventListener('click', () => goto(shiftDate(cur, isWeekView() ? -7 : -1)));
+    $('#nextDay').addEventListener('click', () => goto(shiftDate(cur, isWeekView() ? 7 : 1)));
     $('#todayBtn').addEventListener('click', () => goto(todayStr()));
+
+    $$('.viewseg button').forEach((b) => b.addEventListener('click', () => {
+      setTab(b.dataset.view === 'week' ? 'week' : lastDayTab);
+      if (!isWeekView() && cur === todayStr()) setTimeout(() => scrollToNow(false), 0);
+    }));
+    $('#weekForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = $('#weekInput');
+      const text = input.value.trim();
+      if (!text) return;
+      const used = new Set(week.tasks.map((t) => t.c));
+      let c = 0;
+      while (used.has(c) && c < TASK_COLORS.length) c++;
+      week.tasks.push({ id: uid(), text, day: null, done: false, c: c % TASK_COLORS.length });
+      input.value = '';
+      touchWeek(); renderWeek(); renderWeekToday();
+    });
+    dropZone($('#weekTasks'), null);
+    $('#openWeekBtn').addEventListener('click', () => { setTab('week'); window.scrollTo({ top: 0 }); });
     $('#dateLabel').addEventListener('click', () => {
       const p = $('#datePicker');
       p.value = cur;
@@ -885,7 +1207,10 @@
     $('#gcalCopy').addEventListener('click', copyGcalCode);
     $('#gcalConnect').addEventListener('click', gcalConnect);
     $('#gcalUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); gcalConnect(); } });
-    $('#gcalRefresh').addEventListener('click', async () => { await loadEvents(true); if (gcalStatus.state === 'ok') toast('일정을 새로 불러왔어요'); });
+    $('#gcalRefresh').addEventListener('click', async () => {
+      await Promise.all([loadEvents(true), isWeekView() ? loadWeekEvents(true) : null]);
+      if (gcalStatus.state === 'ok') toast('일정을 새로 불러왔어요');
+    });
     $('#gcalOff').addEventListener('click', gcalDisconnect);
     $('#settingsBtn').addEventListener('click', openSettings);
     $('#syncBtn').addEventListener('click', openSettings);
@@ -916,12 +1241,15 @@
       markNow();
       syncNow();
       loadEvents();
+      if (isWeekView()) loadWeekEvents();
     });
     window.addEventListener('pagehide', () => { flushDirty(); });
 
     // 다른 탭에서 바꾼 내용 반영
     window.addEventListener('storage', (e) => {
-      if (e.key === 'tb:day:' + cur && !document.hasFocus()) { day = loadDay(cur); render(); }
+      if (document.hasFocus()) return;
+      if (e.key === 'tb:day:' + cur) { day = loadDay(cur); render(); }
+      if (e.key === 'tb:week:' + curWeek) { week = loadWeek(curWeek); renderWeekToday(); updateProgress(); if (isWeekView()) renderWeek(); }
     });
   }
 

@@ -23,6 +23,10 @@
       <button id="nextDay" class="icon-btn" type="button" aria-label="다음 날">&#8250;</button>
     </div>
     <div class="actions">
+      <div class="viewseg" role="group" aria-label="보기 전환">
+        <button type="button" data-view="day">하루</button>
+        <button type="button" data-view="week">주간</button>
+      </div>
       <button id="todayBtn" class="chip-btn" type="button">오늘</button>
       <button id="syncBtn" class="icon-btn sync-btn" type="button" aria-label="동기화 상태"><span class="dot" id="syncDot" data-state="off"></span></button>
       <button id="settingsBtn" class="icon-btn" type="button" aria-label="설정">
@@ -38,6 +42,14 @@
       <div class="card">
         <h2>오늘의 Top 3 <span class="hint">오늘 이것만은 끝낸다</span></h2>
         <ol class="top3" id="top3"></ol>
+      </div>
+      <div class="card" id="weekTodayCard" hidden>
+        <h2>오늘 할 주간 태스크 <span class="hint">★로 Top 3에 올리기</span></h2>
+        <ul id="weekToday" class="brain-list"></ul>
+        <div class="week-foot">
+          <span class="muted-sm" id="weekUnassigned"></span>
+          <button id="openWeekBtn" class="text-btn" type="button">주간 플래너 열기 →</button>
+        </div>
       </div>
       <div class="card">
         <h2>Brain Dump <span class="hint">떠오르는 건 전부 여기에</span></h2>
@@ -61,6 +73,18 @@
       </div>
     </section>
 
+    <section class="pane pane-week" aria-label="주간 플래너">
+      <div class="card week-tasks-card">
+        <h2>이번 주 큰 태스크 <span class="hint">요일 버튼을 누르거나, PC에서는 ● 을 끌어서 배치</span></h2>
+        <form id="weekForm" class="brain-form" autocomplete="off">
+          <input id="weekInput" type="text" placeholder="이번 주에 끝낼 큰 일…" enterkeyhint="done" aria-label="주간 태스크 추가">
+          <button type="submit">추가</button>
+        </form>
+        <ul id="weekTasks" class="week-tasks"></ul>
+      </div>
+      <div id="weekBoard" class="week-board"></div>
+    </section>
+
     <section class="pane pane-review" aria-label="회고">
       <div class="card">
         <h2>오늘의 회고</h2>
@@ -72,6 +96,10 @@
   </main>
 
   <nav class="tabbar" aria-label="화면 전환">
+    <button type="button" data-tab="week">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 3v3M16 3v3"/><path d="M7.5 13.5h3M13.5 13.5h3M7.5 17h3"/></svg>
+      주간
+    </button>
     <button type="button" data-tab="plan">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>
       계획

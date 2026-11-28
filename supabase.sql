@@ -75,3 +75,47 @@ create policy "timebox settings update own" on public.timebox_settings
   for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 create policy "timebox settings delete own" on public.timebox_settings
   for delete to authenticated using ((select auth.uid()) = user_id);
+
+-- 5) 주간 플래너 (사용자 + 주 시작일(월요일)당 한 줄)
+create table if not exists public.timebox_weeks (
+  user_id    uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  week_start date        not null,
+  data       jsonb       not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, week_start)
+);
+
+revoke all on table public.timebox_weeks from anon, public;
+grant select, insert, update, delete on table public.timebox_weeks to authenticated;
+alter table public.timebox_weeks enable row level security;
+
+drop policy if exists "timebox weeks select own" on public.timebox_weeks;
+drop policy if exists "timebox weeks insert own" on public.timebox_weeks;
+drop policy if exists "timebox weeks update own" on public.timebox_weeks;
+drop policy if exists "timebox weeks delete own" on public.timebox_weeks;
+
+create policy "timebox weeks select own" on public.timebox_weeks
+  for select to authenticated using ((select auth.uid()) = user_id);
+create policy "timebox weeks insert own" on public.timebox_weeks
+  for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "timebox weeks update own" on public.timebox_weeks
+  for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "timebox weeks delete own" on public.timebox_weeks
+  for delete to authenticated using ((select auth.uid()) = user_id);
+
+create or replace function public.timebox_week_upsert(p_week date, p_data jsonb)
+returns void
+language sql
+security invoker
+set search_path = public
+as $$
+  insert into public.timebox_weeks as t (user_id, week_start, data, updated_at)
+  values (auth.uid(), p_week, p_data, now())
+  on conflict (user_id, week_start) do update
+    set data = excluded.data,
+        updated_at = now()
+    where coalesce((t.data ->> 'updatedAt')::bigint, 0) <= coalesce((excluded.data ->> 'updatedAt')::bigint, 0);
+$$;
+
+revoke all on function public.timebox_week_upsert(date, jsonb) from public, anon;
+grant execute on function public.timebox_week_upsert(date, jsonb) to authenticated;

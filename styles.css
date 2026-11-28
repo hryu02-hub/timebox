@@ -123,7 +123,8 @@ button { cursor: pointer; }
 .pane { display: none; }
 body[data-tab="plan"] .pane-plan,
 body[data-tab="time"] .pane-time,
-body[data-tab="review"] .pane-review { display: block; }
+body[data-tab="review"] .pane-review,
+body[data-tab="week"] .pane-week { display: block; }
 
 .card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -245,6 +246,97 @@ input[type="text"].bare {
 }
 #gcalMsg { color: var(--muted); margin-top: 8px; }
 
+/* ---------- view switch (PC) ---------- */
+.viewseg { display: none; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface-2); margin-right: 6px; }
+.viewseg button {
+  height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent;
+  font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.viewseg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+
+/* ---------- weekly planner ---------- */
+.week-tasks { list-style: none; margin: 10px 0 0; padding: 0; border-radius: 10px; }
+.week-tasks.drop-over { outline: 2px dashed var(--accent); outline-offset: 4px; }
+.wtask {
+  display: grid; grid-template-columns: 14px 22px 1fr auto; grid-template-areas: "dot cb text del" ". pick pick pick";
+  align-items: center; column-gap: 8px; padding: 6px 0 8px; border-bottom: 1px solid var(--line);
+}
+.wtask:last-child { border-bottom: 0; }
+.wtask .wdot { grid-area: dot; }
+.wtask .check { grid-area: cb; }
+.wtask input[type="text"] { grid-area: text; font-weight: 600; }
+.wtask .del { grid-area: del; }
+.wtask .day-pick { grid-area: pick; }
+.wdot {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--tc, var(--accent)); display: inline-block; flex: none;
+  cursor: grab;
+}
+.wdot.sm { width: 8px; height: 8px; margin-right: 6px; vertical-align: 1px; cursor: default; }
+.day-pick { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+.dp {
+  min-width: 34px; height: 30px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line-strong);
+  background: var(--surface); font-size: 12.5px; font-weight: 600; color: var(--muted);
+}
+.dp.weekend { color: var(--faint); }
+.dp.is-today { border-color: var(--accent); }
+.dp:hover { color: var(--text); }
+.dp.on { background: var(--tc, var(--accent)); border-color: var(--tc, var(--accent)); color: #fff; }
+
+.week-board { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.wday {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 10px 12px 12px; box-shadow: var(--shadow); min-width: 0; transition: outline-color .15s;
+}
+.wday.today { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset, var(--shadow); }
+.wday.past { opacity: .72; }
+.wday.drop-over { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.wday-head {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; border: 0; background: none; padding: 2px 0 6px;
+  text-align: left; color: var(--text);
+}
+.wday-head:hover .wd { color: var(--accent); }
+.wday-head .wd { font-weight: 800; font-size: 15px; }
+.wday.weekend .wd { color: var(--p1); }
+.wday-head .wdate { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.wday-head .rel {
+  font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft);
+  padding: 1px 6px; border-radius: 999px; margin-left: auto;
+}
+.load { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.load-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.load-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--p3), var(--p2) 60%, var(--p1)); background-size: 300% 100%; }
+.load-text { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wtasks { display: flex; flex-direction: column; gap: 5px; }
+.wtasks:not(:empty) { margin-bottom: 8px; }
+.wchip {
+  padding: 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 600; line-height: 1.35;
+  background: color-mix(in srgb, var(--tc) 14%, var(--surface)); box-shadow: inset 3px 0 0 var(--tc);
+  cursor: pointer; user-select: none; overflow-wrap: anywhere;
+}
+.wchip.done { text-decoration: line-through; color: var(--muted); }
+body.dragging .wchip, body.dragging .wdot { cursor: grabbing; }
+.wtop3, .wevents { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.wtop3 { margin-bottom: 8px; }
+.wtop3 li { display: flex; align-items: center; gap: 6px; font-size: 12.5px; min-width: 0; }
+.wtop3 li span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wtop3 li.done span:last-child { text-decoration: line-through; color: var(--muted); }
+.badge.sm { width: 16px; height: 16px; font-size: 10px; flex: none; }
+.wevents li { display: flex; gap: 6px; font-size: 12px; min-width: 0; padding-left: 7px; box-shadow: inset 2px 0 0 var(--ev); }
+.wevents .et { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.wevents .en { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wevents .more { color: var(--muted); box-shadow: none; padding-left: 0; }
+.wempty { margin: 0; font-size: 12px; color: var(--faint); }
+
+.week-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.week-foot .muted-sm { margin: 0; }
+.wt-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 4px; font-weight: 600; }
+.wt-today { grid-template-columns: 22px 1fr auto; }
+.mini-btn.on { color: var(--p2); }
+
+@media (min-width: 600px) and (max-width: 899px) {
+  .week-board { grid-template-columns: repeat(2, 1fr); }
+}
+
 /* ---------- review ---------- */
 .label-sm { font-size: 12.5px; color: var(--muted); margin: 0 0 8px; }
 .rating { display: flex; gap: 6px; margin-bottom: 14px; }
@@ -263,7 +355,7 @@ input[type="text"].bare {
 /* ---------- tab bar (mobile) ---------- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--surface); border-top: 1px solid var(--line);
@@ -335,4 +427,14 @@ dialog::backdrop { background: rgba(10, 12, 16, .45); }
   .pane-time { grid-area: time; position: sticky; top: calc(var(--topbar-h) + 12px); }
   .card-time { display: flex; flex-direction: column; max-height: calc(100dvh - var(--topbar-h) - 68px); margin-bottom: 0; }
   .card-time .slots { overflow-y: auto; flex: 1; margin: 0 -8px; padding: 0 8px; scrollbar-width: thin; }
+
+  .viewseg { display: inline-flex; }
+  .actions { min-width: 300px; }
+  body:not([data-tab="week"]) .layout .pane-week { display: none; }
+  body[data-tab="week"] .layout { display: block; }
+  body[data-tab="week"] .layout .pane:not(.pane-week) { display: none; }
+  .wtask { grid-template-columns: 14px 22px minmax(160px, 1fr) auto auto; grid-template-areas: "dot cb text pick del"; padding: 4px 0; }
+  .wtask .day-pick { margin-top: 0; flex-wrap: nowrap; }
+  .week-board { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+  .wday { min-height: 240px; padding: 10px 10px 12px; }
 }
