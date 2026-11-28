@@ -64,8 +64,9 @@
   // ---------- data ----------
   function emptyDay() {
     return {
+      // top3: 우선순위 목록 (1~3번은 Top 3, 4번부터는 추가 할 일). wid가 있으면 주간 태스크와 연결된 항목
       top3: [0, 1, 2].map(() => ({ text: '', done: false })),
-      brain: [],
+      brainText: '',
       slots: {},
       review: '',
       rating: 0,
@@ -75,22 +76,33 @@
   function normalize(d) {
     const e = emptyDay();
     if (!d || typeof d !== 'object') return e;
-    const top3 = Array.isArray(d.top3) ? d.top3.slice(0, 3) : [];
+    const top3 = Array.isArray(d.top3) ? d.top3.slice() : [];
     while (top3.length < 3) top3.push({ text: '', done: false });
-    return {
+    // 예전 목록형 Brain Dump → 자유 텍스트로 옮기기
+    const legacyBrain = Array.isArray(d.brain) ? d.brain.filter((b) => b && String(b.text || '').trim()) : [];
+    const brainText = typeof d.brainText === 'string'
+      ? d.brainText
+      : legacyBrain.map((b) => `${b.done ? '✓' : '-'} ${String(b.text).trim()}`).join('\n');
+    const out = {
       ...e,
       ...d,
-      top3: top3.map((t) => ({ text: String(t?.text || ''), done: !!t?.done })),
-      brain: Array.isArray(d.brain) ? d.brain.map((b) => ({ id: b.id || uid(), text: String(b.text || ''), done: !!b.done })) : [],
+      top3: top3.map((t) => {
+        const item = { text: String(t?.text || ''), done: !!t?.done };
+        if (t?.wid) item.wid = String(t.wid);
+        return item;
+      }),
+      brainText,
       slots: d.slots && typeof d.slots === 'object' ? d.slots : {},
       review: String(d.review || ''),
       rating: Number(d.rating) || 0,
       updatedAt: Number(d.updatedAt) || 0,
     };
+    delete out.brain;
+    return out;
   }
   const loadDay = (s) => normalize(store.get('tb:day:' + s, null));
   const saveDayLocal = (s, d) => store.set('tb:day:' + s, d);
-  const isEmptyDay = (d) => !d.top3.some((t) => t.text.trim()) && !d.brain.length && !Object.keys(d.slots).length && !d.review;
+  const isEmptyDay = (d) => !d.top3.some((t) => t.text.trim()) && !d.brainText.trim() && !Object.keys(d.slots).length && !d.review;
 
   function markDirty(s) { const set = new Set(store.get('tb:dirty', [])); set.add(s); store.set('tb:dirty', [...set]); }
   function unmarkDirty(s) { store.set('tb:dirty', store.get('tb:dirty', []).filter((x) => x !== s)); }
@@ -161,9 +173,9 @@
     let sel = null;
     try { if (focusKey && typeof active.selectionStart === 'number') sel = [active.selectionStart, active.selectionEnd]; } catch { /* not a text field */ }
 
+    reconcileDay();
     renderHeader();
     renderTop3();
-    renderWeekToday();
     renderBrain();
     renderSlots();
     renderReview();
@@ -212,81 +224,192 @@
     return cb;
   }
 
+  // ---------- 우선순위 목록 (1~3: Top 3 컬러, 4~: 흑백) ----------
+  function weekTaskOf(item) {
+    if (!item?.wid || weekOf(cur) !== curWeek) return null;
+    return week.tasks.find((t) => t.id === item.wid) || null;
+  }
+
+  // 이 날짜에 배정된 주간 태스크를 우선순위 목록에 반영 (바뀐 게 있으면 true)
+  function reconcileDay() {
+    if (weekOf(cur) !== curWeek) return false;
+    const assigned = week.tasks.filter((t) => t.day === cur && t.text.trim());
+    const ids = new Set(assigned.map((t) => t.id));
+    let changed = false;
+    // 다른 날로 옮겼거나 지운 주간 태스크는 빼기 (1~3번 자리는 비워두고, 4번부터는 삭제)
+    const kept = [];
+    day.top3.forEach((it, i) => {
+      if (it.wid && !ids.has(it.wid)) {
+        changed = true;
+        if (i < 3) kept.push({ text: '', done: false });
+        return;
+      }
+      kept.push(it);
+    });
+    day.top3 = kept;
+    for (const t of assigned) {
+      const linked = day.top3.find((x) => x.wid === t.id);
+      if (linked) {
+        if (linked.text !== t.text || linked.done !== t.done) { linked.text = t.text; linked.done = t.done; changed = true; }
+        continue;
+      }
+      // 예전에 같은 이름으로 직접 적어둔 항목이 있으면 그걸 연결
+      const same = day.top3.find((x) => !x.wid && x.text.trim() === t.text.trim());
+      if (same) { same.wid = t.id; same.done = t.done; changed = true; continue; }
+      const item = { text: t.text, done: t.done, wid: t.id };
+      const empty = day.top3.findIndex((x, i) => i < 3 && !x.text.trim() && !x.wid);
+      if (empty >= 0) day.top3[empty] = item; else day.top3.push(item);
+      changed = true;
+    }
+    while (day.top3.length < 3) day.top3.push({ text: '', done: false });
+    if (changed) touch();
+    return changed;
+  }
+
+  // 주간 쪽에서 바뀐 내용을 하루 화면에 반영
+  function syncDayFromWeek() {
+    if (reconcileDay()) { renderTop3(); refreshOptions(); retagSlots(); updateProgress(); }
+  }
+
+  function addTopItem(text = '', focus = true) {
+    day.top3.push({ text, done: false });
+    touch();
+    renderTop3();
+    refreshOptions();
+    if (focus) $(`[data-k="top${day.top3.length - 1}"]`)?.focus();
+    return day.top3.length - 1;
+  }
+
+  function removeTopItem(i) {
+    const it = day.top3[i];
+    const wt = weekTaskOf(it);
+    if (wt) {
+      // 주간 태스크는 남겨두고 이 날 배정만 해제
+      wt.day = null;
+      touchWeek();
+      if (isWeekView()) renderWeek();
+      toast('주간 태스크는 남겨두고 이 날 배정만 뺐어요');
+    }
+    if (i < 3) day.top3[i] = { text: '', done: false };
+    else day.top3.splice(i, 1);
+    touch();
+    renderTop3(); refreshOptions(); retagSlots();
+  }
+
   function renderTop3() {
     const ol = $('#top3');
     ol.replaceChildren();
     day.top3.forEach((t, i) => {
-      const li = el('li', { class: `top-item p${i + 1}${t.done ? ' done' : ''}` });
+      const linked = weekTaskOf(t);
+      const li = el('li', { class: `top-item ${i < 3 ? 'p' + (i + 1) : 'px'}${t.done ? ' done' : ''}` });
       const input = el('input', {
-        type: 'text', class: 'bare', value: t.text, placeholder: TOP3_PLACEHOLDERS[i],
-        'aria-label': `Top ${i + 1}`, enterkeyhint: 'next', dataset: { k: 'top' + i },
+        type: 'text', class: 'bare', value: t.text, placeholder: TOP3_PLACEHOLDERS[i] || '추가 할 일',
+        'aria-label': `우선순위 ${i + 1}`, enterkeyhint: 'next', dataset: { k: 'top' + i },
       });
-      input.addEventListener('input', () => { t.text = input.value; touch(); refreshOptions(); retagSlots(); });
+      input.addEventListener('input', () => {
+        t.text = input.value;
+        touch(); refreshOptions(); retagSlots();
+        const wt = weekTaskOf(t);
+        if (wt && input.value.trim()) { wt.text = input.value; touchWeek(); if (isWeekView()) renderWeek(); }
+      });
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); (ol.children[i + 1]?.querySelector('input[type=text]') || $('#brainInput')).focus(); }
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        const next = ol.children[i + 1]?.querySelector('input[type=text]');
+        if (next) next.focus();
+        else if (input.value.trim()) addTopItem();
       });
       const cb = check(t.done, (v) => {
         t.done = v; li.classList.toggle('done', v); touch();
-        // 같은 이름의 주간 태스크도 함께 완료 처리
-        const wt = week.tasks.find((x) => x.text.trim() && x.text.trim() === t.text.trim());
-        if (wt && wt.done !== v) { wt.done = v; touchWeek(); renderWeekToday(); }
-      }, `Top ${i + 1} 완료`);
-      li.append(el('span', { class: 'badge' }, String(i + 1)), input, cb);
+        const wt = weekTaskOf(t);
+        if (wt && wt.done !== v) { wt.done = v; touchWeek(); if (isWeekView()) renderWeek(); }
+      }, `우선순위 ${i + 1} 완료`);
+      const extra = el('span', { class: 'top-extra' });
+      if (linked) extra.append(el('span', { class: 'wk-tag', title: '주간 플래너에서 이 날로 배정한 태스크', style: `--tc:${taskColor(linked)}` }, '주간'));
+      if (i >= 3 || linked) {
+        extra.append(el('button', {
+          type: 'button', class: 'mini-btn del', title: linked ? '이 날 배정 빼기' : '삭제', 'aria-label': '삭제',
+          onclick: () => removeTopItem(i),
+        }, '✕'));
+      }
+      li.append(el('span', { class: 'badge' }, String(i + 1)), input, extra, cb);
       ol.append(li);
     });
   }
 
-  function renderBrain() {
-    const ul = $('#brainList');
-    ul.replaceChildren();
-    if (!day.brain.length) {
-      ul.append(el('li', { class: 'empty' }, '머릿속에 있는 걸 전부 적어보세요. 그중 중요한 걸 ★로 Top 3에 올리면 돼요.'));
-      return;
-    }
-    day.brain.forEach((item) => {
-      const li = el('li', { class: 'brain-item' + (item.done ? ' done' : '') });
-      const cb = check(item.done, (v) => { item.done = v; li.classList.toggle('done', v); touch(); }, '완료');
-      const input = el('input', { type: 'text', class: 'bare', value: item.text, 'aria-label': '메모', dataset: { k: 'brain' + item.id } });
-      input.addEventListener('input', () => { item.text = input.value; touch(); refreshOptions(); });
-      const up = el('button', { type: 'button', class: 'mini-btn', title: 'Top 3로 올리기', 'aria-label': 'Top 3로 올리기', onclick: () => promote(item) }, '★');
-      const del = el('button', {
-        type: 'button', class: 'mini-btn del', title: '삭제', 'aria-label': '삭제',
-        onclick: () => { day.brain = day.brain.filter((x) => x !== item); touch(); renderBrain(); refreshOptions(); },
-      }, '✕');
-      li.append(cb, input, up, del);
-      ul.append(li);
-    });
+  // ---------- Brain Dump (자유 메모) ----------
+  function autosize(ta) {
+    if (CSS.supports?.('field-sizing', 'content')) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.max(ta.scrollHeight, 200)}px`;
   }
 
-  function promote(item) {
-    const i = day.top3.findIndex((t) => !t.text.trim());
-    if (i < 0) { toast('Top 3가 이미 가득 찼어요'); return; }
-    day.top3[i] = { text: item.text, done: item.done };
-    day.brain = day.brain.filter((x) => x !== item);
+  function renderBrain() {
+    const ta = $('#brainText');
+    if (ta.value !== day.brainText) ta.value = day.brainText;
+    autosize(ta);
+  }
+
+  const stripBullet = (line) => line.replace(/^\s*(?:[-•*✓→]|\d+[.)]|\[[ xX]?\])\s*/, '').trim();
+  const brainLines = () => day.brainText.split('\n').map(stripBullet).filter(Boolean);
+
+  function promoteLine() {
+    const ta = $('#brainText');
+    const v = ta.value;
+    const pos = ta.selectionStart ?? v.length;
+    const start = v.lastIndexOf('\n', pos - 1) + 1;
+    let end = v.indexOf('\n', pos);
+    if (end < 0) end = v.length;
+    const text = stripBullet(v.slice(start, end));
+    if (!text) { toast('옮길 줄에 커서를 두고 눌러주세요'); return; }
+    if (day.top3.some((t) => t.text.trim() === text)) { toast('이미 목록에 있어요'); return; }
+    const i = day.top3.findIndex((t, n) => n < 3 && !t.text.trim());
+    if (i >= 0) day.top3[i] = { text, done: false };
+    else day.top3.push({ text, done: false });
+    // 옮긴 줄은 Brain Dump에서 지우기 (줄바꿈 하나도 함께)
+    let a = start;
+    let b = end;
+    if (b < v.length) b += 1; else if (a > 0) a -= 1;
+    day.brainText = v.slice(0, a) + v.slice(b);
     touch();
     renderTop3(); renderBrain(); refreshOptions(); retagSlots();
-    toast(`Top ${i + 1}에 올렸어요`);
+    toast(i >= 0 ? `Top ${i + 1}에 올렸어요` : `${day.top3.length}번으로 추가했어요`);
+  }
+
+  function onBrainKeydown(e) {
+    // "- " / "• " / "1. " 로 시작하는 줄에서 Enter → 다음 줄도 같은 머리표 (Notion처럼)
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    const ta = e.target;
+    const s = ta.selectionStart;
+    const v = ta.value;
+    const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+    const line = v.slice(lineStart, s);
+    const m = line.match(/^(\s*)([-•*]|\d+\.)\s+/);
+    if (!m) return;
+    e.preventDefault();
+    if (line.trim() === m[0].trim()) {
+      ta.setRangeText('', lineStart, s, 'end'); // 빈 머리표 줄에서 Enter → 머리표 끝내기
+    } else {
+      const num = m[2].match(/^(\d+)\.$/);
+      const prefix = num ? `${m[1]}${Number(num[1]) + 1}. ` : m[0];
+      ta.setRangeText(`\n${prefix}`, s, ta.selectionEnd, 'end');
+    }
+    ta.dispatchEvent(new Event('input'));
   }
 
   async function carryOver() {
     const prevDate = shiftDate(cur, -1);
     await pullDay(prevDate);
     const prev = loadDay(prevDate);
-    const have = new Set([...day.brain.map((b) => b.text.trim()), ...day.top3.map((t) => t.text.trim())].filter(Boolean));
-    const candidates = [
-      ...prev.top3.filter((t) => t.text.trim() && !t.done).map((t) => t.text.trim()),
-      ...prev.brain.filter((b) => b.text.trim() && !b.done).map((b) => b.text.trim()),
-    ];
-    let n = 0;
-    for (const text of candidates) {
-      if (have.has(text)) continue;
-      have.add(text);
-      day.brain.push({ id: uid(), text, done: false });
-      n++;
-    }
-    if (!n) { toast('전날 못 끝낸 일이 없어요'); return; }
+    const have = new Set([...brainLines(), ...day.top3.map((t) => t.text.trim())].filter(Boolean));
+    // 주간 태스크는 주간 플래너에서 관리하니 제외
+    const candidates = prev.top3.filter((t) => t.text.trim() && !t.done && !t.wid).map((t) => t.text.trim());
+    const add = candidates.filter((text) => !have.has(text));
+    if (!add.length) { toast('전날 못 끝낸 일이 없어요'); return; }
+    const base = day.brainText.replace(/\s+$/, '');
+    day.brainText = (base ? base + '\n' : '') + add.map((t) => `- ${t}`).join('\n');
     touch(); renderBrain(); refreshOptions();
-    toast(`${n}개를 Brain Dump에 가져왔어요`);
+    toast(`${add.length}개를 Brain Dump에 가져왔어요`);
   }
 
   function slotKeys() {
@@ -494,7 +617,8 @@
   function priorityOf(text) {
     const t = (text || '').trim();
     if (!t) return 0;
-    return day.top3.findIndex((x) => x.text.trim() === t) + 1;
+    const i = day.top3.findIndex((x) => x.text.trim() === t);
+    return i >= 0 && i < 3 ? i + 1 : 0; // 4번부터는 색 없음
   }
   function tagSlot(row, text) {
     row.classList.remove('p1', 'p2', 'p3');
@@ -550,7 +674,7 @@
   }
 
   function refreshOptions() {
-    const texts = new Set([...day.top3.map((t) => t.text.trim()), ...day.brain.map((b) => b.text.trim())].filter(Boolean));
+    const texts = new Set([...day.top3.map((t) => t.text.trim()), ...brainLines()].filter(Boolean));
     $('#taskOptions').replaceChildren(...[...texts].map((t) => el('option', { value: t })));
   }
 
@@ -569,7 +693,7 @@
       );
       return;
     }
-    const top = day.top3.filter((t) => t.text.trim());
+    const top = day.top3.slice(0, 3).filter((t) => t.text.trim());
     const slots = Object.values(day.slots).filter((s) => s.text && s.text.trim());
     $('#progress').replaceChildren(
       stat('Top 3', top.filter((t) => t.done).length, top.length),
@@ -586,6 +710,7 @@
     try { sessionStorage.setItem('tb:tab', t); } catch { /* ignore */ }
     renderHeader();
     updateProgress();
+    if (t === 'plan') autosize($('#brainText'));
     if (t === 'week' && !wasWeek) openWeekView();
   }
 
@@ -628,7 +753,7 @@
     touchWeek();
     renderWeekTasks();
     renderBoard();
-    renderWeekToday();
+    syncDayFromWeek();
   }
 
   function dragTask(node, task) {
@@ -664,12 +789,12 @@
       const li = el('li', { class: 'wtask' + (task.done ? ' done' : ''), style: `--tc:${taskColor(task)}` });
       const handle = el('span', { class: 'wdot', title: '끌어서 요일에 놓기', 'aria-hidden': 'true' });
       dragTask(handle, task);
-      const cb = check(task.done, (v) => { task.done = v; li.classList.toggle('done', v); touchWeek(); renderBoard(); renderWeekToday(); }, '완료');
+      const cb = check(task.done, (v) => { task.done = v; li.classList.toggle('done', v); touchWeek(); renderBoard(); syncDayFromWeek(); }, '완료');
       const input = el('input', { type: 'text', class: 'bare', value: task.text, 'aria-label': '주간 태스크', dataset: { k: 'wt' + task.id } });
-      input.addEventListener('input', () => { task.text = input.value; touchWeek(); renderBoard(); renderWeekToday(); });
+      input.addEventListener('input', () => { task.text = input.value; touchWeek(); renderBoard(); syncDayFromWeek(); });
       const del = el('button', {
         type: 'button', class: 'mini-btn del', title: '삭제', 'aria-label': '삭제',
-        onclick: () => { week.tasks = week.tasks.filter((x) => x !== task); touchWeek(); renderWeek(); renderWeekToday(); },
+        onclick: () => { week.tasks = week.tasks.filter((x) => x !== task); touchWeek(); renderWeek(); syncDayFromWeek(); },
       }, '✕');
       const pick = el('div', { class: 'day-pick', role: 'group', 'aria-label': '요일 선택' },
         ...days.map((d, i) => el('button', {
@@ -719,15 +844,20 @@
       tasks.forEach((t) => {
         const chip = el('div', { class: 'wchip' + (t.done ? ' done' : ''), style: `--tc:${taskColor(t)}`, title: '눌러서 완료 표시 · 끌어서 다른 요일로' }, t.text);
         dragTask(chip, t);
-        chip.addEventListener('click', () => { t.done = !t.done; touchWeek(); renderWeekTasks(); renderBoard(); renderWeekToday(); });
+        chip.addEventListener('click', () => { t.done = !t.done; touchWeek(); renderWeekTasks(); renderBoard(); syncDayFromWeek(); });
         taskBox.append(chip);
       });
       col.append(taskBox);
 
-      const top3 = loadDay(d).top3.map((t, n) => ({ ...t, n })).filter((t) => t.text.trim());
-      const onlyTop3 = top3.filter((t) => !tasks.some((w) => w.text.trim() === t.text.trim()));
-      if (onlyTop3.length) {
-        col.append(el('ul', { class: 'wtop3' }, ...onlyTop3.map((t) => el('li', { class: `p${t.n + 1}` + (t.done ? ' done' : '') }, el('span', { class: 'badge sm' }, String(t.n + 1)), el('span', {}, t.text)))));
+      // 그날의 우선순위 중 주간 태스크가 아닌 것 (1~3번은 컬러, 4번부터는 개수만)
+      const own = loadDay(d).top3.map((t, n) => ({ ...t, n }))
+        .filter((t) => t.text.trim() && !(t.wid && tasks.some((w) => w.id === t.wid)) && !tasks.some((w) => w.text.trim() === t.text.trim()));
+      const onlyTop3 = own.filter((t) => t.n < 3);
+      const extraCount = own.length - onlyTop3.length;
+      if (own.length) {
+        const ul = el('ul', { class: 'wtop3' }, ...onlyTop3.map((t) => el('li', { class: `p${t.n + 1}` + (t.done ? ' done' : '') }, el('span', { class: 'badge sm' }, String(t.n + 1)), el('span', {}, t.text))));
+        if (extraCount) ul.append(el('li', { class: 'more' }, `+ 할 일 ${extraCount}개`));
+        col.append(ul);
       }
 
       if (events.length) {
@@ -739,39 +869,9 @@
         col.append(list);
       }
 
-      if (!tasks.length && !onlyTop3.length && !events.length) col.append(el('p', { class: 'wempty' }, '비어 있음'));
+      if (!tasks.length && !own.length && !events.length) col.append(el('p', { class: 'wempty' }, '비어 있음'));
       board.append(col);
     });
-  }
-
-  // 하루 화면: 오늘로 배치된 주간 태스크
-  function renderWeekToday() {
-    const card = $('#weekTodayCard');
-    const tasks = week.tasks.filter((t) => t.day === cur && t.text.trim());
-    const unassigned = week.tasks.filter((t) => !t.day && t.text.trim() && !t.done).length;
-    card.hidden = !tasks.length && !unassigned;
-    const ul = $('#weekToday');
-    ul.replaceChildren();
-    tasks.forEach((t) => {
-      const inTop = day.top3.some((x) => x.text.trim() === t.text.trim());
-      const li = el('li', { class: 'brain-item wt-today' + (t.done ? ' done' : ''), style: `--tc:${taskColor(t)}` });
-      const cb = check(t.done, (v) => { t.done = v; li.classList.toggle('done', v); touchWeek(); }, '완료');
-      li.append(cb, el('span', { class: 'wt-text' }, el('span', { class: 'wdot sm' }), t.text),
-        el('button', {
-          type: 'button', class: 'mini-btn' + (inTop ? ' on' : ''), title: inTop ? '이미 Top 3에 있어요' : 'Top 3로 올리기', 'aria-label': 'Top 3로 올리기',
-          onclick: () => {
-            if (inTop) { toast('이미 Top 3에 있어요'); return; }
-            const i = day.top3.findIndex((x) => !x.text.trim());
-            if (i < 0) { toast('Top 3가 이미 가득 찼어요'); return; }
-            day.top3[i] = { text: t.text, done: t.done };
-            touch(); renderTop3(); renderWeekToday(); refreshOptions(); retagSlots();
-            toast(`Top ${i + 1}에 올렸어요`);
-          },
-        }, '★'));
-      ul.append(li);
-    });
-    if (!tasks.length) ul.append(el('li', { class: 'empty' }, '오늘로 배치한 주간 태스크가 없어요.'));
-    $('#weekUnassigned').textContent = unassigned ? `요일을 정하지 않은 태스크 ${unassigned}개` : '';
   }
 
   // ---------- google calendar (Apps Script, 읽기 전용) ----------
@@ -1106,7 +1206,7 @@
       unmarkWeekDirty(ws);
       if (ws === curWeek) {
         week = remote;
-        renderWeekToday();
+        syncDayFromWeek();
         updateProgress();
         if (isWeekView()) renderWeek();
       }
@@ -1331,10 +1431,9 @@
       while (used.has(c) && c < TASK_COLORS.length) c++;
       week.tasks.push({ id: uid(), text, day: null, done: false, c: c % TASK_COLORS.length });
       input.value = '';
-      touchWeek(); renderWeek(); renderWeekToday();
+      touchWeek(); renderWeek();
     });
     dropZone($('#weekTasks'), null);
-    $('#openWeekBtn').addEventListener('click', () => { setTab('week'); window.scrollTo({ top: 0 }); });
     $('#dateLabel').addEventListener('click', () => {
       const p = $('#datePicker');
       p.value = cur;
@@ -1342,15 +1441,20 @@
     });
     $('#datePicker').addEventListener('change', (e) => goto(e.target.value));
 
-    $('#brainForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = $('#brainInput');
-      const text = input.value.trim();
-      if (!text) return;
-      day.brain.push({ id: uid(), text, done: false });
-      input.value = '';
-      touch(); renderBrain(); refreshOptions();
+    const brainTa = $('#brainText');
+    let optTimer = 0;
+    brainTa.addEventListener('input', () => {
+      day.brainText = brainTa.value;
+      touch();
+      autosize(brainTa);
+      clearTimeout(optTimer);
+      optTimer = setTimeout(refreshOptions, 400);
     });
+    brainTa.addEventListener('keydown', onBrainKeydown);
+    // 버튼을 눌러도 메모의 커서 위치가 유지되도록
+    $('#promoteLineBtn').addEventListener('pointerdown', (e) => e.preventDefault());
+    $('#promoteLineBtn').addEventListener('click', promoteLine);
+    $('#addTopBtn').addEventListener('click', () => addTopItem());
     $('#carryBtn').addEventListener('click', carryOver);
 
     $('#nowBtn').addEventListener('click', () => {
@@ -1414,7 +1518,7 @@
     window.addEventListener('storage', (e) => {
       if (document.hasFocus()) return;
       if (e.key === 'tb:day:' + cur) { day = loadDay(cur); render(); }
-      if (e.key === 'tb:week:' + curWeek) { week = loadWeek(curWeek); renderWeekToday(); updateProgress(); if (isWeekView()) renderWeek(); }
+      if (e.key === 'tb:week:' + curWeek) { week = loadWeek(curWeek); syncDayFromWeek(); updateProgress(); if (isWeekView()) renderWeek(); }
     });
   }
 

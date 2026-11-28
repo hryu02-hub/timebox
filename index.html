@@ -42,23 +42,16 @@
       <div class="card">
         <h2>오늘의 Top 3 <span class="hint">오늘 이것만은 끝낸다</span></h2>
         <ol class="top3" id="top3"></ol>
-      </div>
-      <div class="card" id="weekTodayCard" hidden>
-        <h2>오늘 할 주간 태스크 <span class="hint">★로 Top 3에 올리기</span></h2>
-        <ul id="weekToday" class="brain-list"></ul>
-        <div class="week-foot">
-          <span class="muted-sm" id="weekUnassigned"></span>
-          <button id="openWeekBtn" class="text-btn" type="button">주간 플래너 열기 →</button>
-        </div>
+        <button id="addTopBtn" class="add-top" type="button">＋ 할 일 추가</button>
       </div>
       <div class="card">
         <h2>Brain Dump <span class="hint">떠오르는 건 전부 여기에</span></h2>
-        <form id="brainForm" class="brain-form" autocomplete="off">
-          <input id="brainInput" type="text" placeholder="할 일, 생각, 메모…" enterkeyhint="done" aria-label="Brain Dump에 추가">
-          <button type="submit">추가</button>
-        </form>
-        <ul id="brainList" class="brain-list"></ul>
-        <button id="carryBtn" class="text-btn" type="button">↩ 전날 못 끝낸 일 가져오기</button>
+        <textarea id="brainText" class="brain-text" spellcheck="false" aria-label="Brain Dump 메모"
+          placeholder="생각나는 대로 자유롭게 적어요.&#10;&#10;- 머리표로 시작하면 Enter 때 자동으로 이어져요&#10;- 커서를 둔 줄을 ★ 버튼으로 Top 3에 올릴 수 있어요"></textarea>
+        <div class="brain-foot">
+          <button id="promoteLineBtn" class="text-btn" type="button">★ 이 줄을 Top 3로</button>
+          <button id="carryBtn" class="text-btn" type="button">↩ 전날 못 끝낸 일 가져오기</button>
+        </div>
       </div>
     </section>
 
