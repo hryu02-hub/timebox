@@ -1338,6 +1338,55 @@
     toast('로그인했어요. 동기화를 시작해요');
   }
 
+  // ---------- AI 연결 (MCP 커넥터) ----------
+  const mcpEndpoint = (token) => `${sbConfig().url.replace(/\/+$/, '')}/functions/v1/timebox-mcp/${token}`;
+
+  async function renderMcpInfo() {
+    const info = $('#mcpInfo');
+    const create = $('#mcpCreate');
+    const revoke = $('#mcpRevoke');
+    if (!sb || !user) {
+      info.textContent = '먼저 위에서 로그인하면 만들 수 있어요.';
+      create.disabled = true;
+      revoke.hidden = true;
+      return;
+    }
+    create.disabled = false;
+    const { data, error } = await sb.rpc('timebox_mcp_status');
+    if (error) { info.textContent = `상태를 불러오지 못했어요: ${error.message}`; return; }
+    if (data?.active) {
+      const when = new Date(data.created_at);
+      info.textContent = `연결 주소가 있어요 (${when.getMonth() + 1}월 ${when.getDate()}일 생성). 주소는 만들 때 한 번만 보여줘요.`;
+      create.textContent = '새 주소 만들기';
+      revoke.hidden = false;
+    } else {
+      info.textContent = '아직 연결 주소가 없어요.';
+      create.textContent = '연결 주소 만들기';
+      revoke.hidden = true;
+    }
+  }
+
+  async function createMcpToken() {
+    if (!sb || !user) return;
+    if (!$('#mcpRevoke').hidden && !confirm('새 주소를 만들면 예전 주소로 연결한 AI는 바로 끊겨요. 계속할까요?')) return;
+    const { data, error } = await sb.rpc('timebox_mcp_rotate');
+    if (error || !data) { toast(`만들지 못했어요: ${error?.message || '알 수 없는 오류'}`); return; }
+    $('#mcpUrl').value = mcpEndpoint(data);
+    $('#mcpUrlBox').hidden = false;
+    await renderMcpInfo();
+    toast('연결 주소를 만들었어요. 복사해서 AI 커넥터에 붙여넣으세요');
+  }
+
+  async function revokeMcpToken() {
+    if (!sb || !user || !confirm('AI 연결을 끊을까요? 등록해 둔 커넥터는 더 이상 동작하지 않아요.')) return;
+    const { error } = await sb.rpc('timebox_mcp_revoke');
+    if (error) { toast(`끊지 못했어요: ${error.message}`); return; }
+    $('#mcpUrl').value = '';
+    $('#mcpUrlBox').hidden = true;
+    await renderMcpInfo();
+    toast('AI 연결을 끊었어요');
+  }
+
   // ---------- backup ----------
   function exportData() {
     const days = {};
@@ -1472,7 +1521,14 @@
     }));
 
     const dlg = $('#settings');
-    const openSettings = () => { fillSettings(); renderSyncInfo(); renderGcalInfo(); $('#gcalUrlInput').value = settings.gcalUrl || ''; dlg.showModal(); };
+    const openSettings = () => { fillSettings(); renderSyncInfo(); renderGcalInfo(); renderMcpInfo(); $('#gcalUrlInput').value = settings.gcalUrl || ''; dlg.showModal(); };
+    $('#mcpCreate').addEventListener('click', createMcpToken);
+    $('#mcpRevoke').addEventListener('click', revokeMcpToken);
+    $('#mcpCopy').addEventListener('click', async () => {
+      const inp = $('#mcpUrl');
+      try { await navigator.clipboard.writeText(inp.value); toast('주소를 복사했어요'); } catch { inp.select(); toast('주소를 길게 눌러 복사하세요'); }
+    });
+    dlg.addEventListener('close', () => { $('#mcpUrl').value = ''; $('#mcpUrlBox').hidden = true; }); // 비밀 주소는 창을 닫으면 지워요
     $('#gcalCopy').addEventListener('click', copyGcalCode);
     $('#gcalConnect').addEventListener('click', gcalConnect);
     $('#gcalUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); gcalConnect(); } });
@@ -1531,6 +1587,8 @@
     render();
     setTimeout(() => scrollToNow(false), 0);
     setInterval(markNow, 30 * 1000);
+    // AI(MCP)나 다른 기기에서 바꾼 내용이 열려 있는 화면에도 보이도록 1분마다 확인
+    setInterval(() => { if (document.visibilityState === 'visible' && !document.body.classList.contains('extending')) syncNow(); }, 60 * 1000);
     loadEvents();
     initSync();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

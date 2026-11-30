@@ -329,6 +329,9 @@ body.extending .ext-handle:not(.dragging) { display: none; }
   background: var(--surface-2); padding: 10px; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--text);
 }
 #gcalMsg { color: var(--muted); margin-top: 8px; }
+.copy-row { display: flex; gap: 8px; margin-bottom: 6px; }
+.copy-row input { flex: 1; min-width: 0; font: 12px/1.4 ui-monospace, Consolas, monospace !important; }
+.muted-sm.warn { color: var(--err); }
 
 /* ---------- view switch (PC) ---------- */
 .viewseg { display: none; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface-2); margin-right: 6px; }

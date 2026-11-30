@@ -119,3 +119,62 @@ $$;
 
 revoke all on function public.timebox_week_upsert(date, jsonb) from public, anon;
 grant execute on function public.timebox_week_upsert(date, jsonb) to authenticated;
+
+-- 6) AI 연결(MCP)용 개인 토큰 — 토큰 원문은 저장하지 않고 SHA-256 해시만 저장해요.
+--    이 테이블은 정책이 없어서 앱(로그인 사용자)도 직접 못 읽고, 아래 함수와 Edge Function(서비스 키)만 다뤄요.
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.timebox_mcp_tokens (
+  token_hash text        primary key,
+  user_id    uuid        not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.timebox_mcp_tokens enable row level security;
+revoke all on table public.timebox_mcp_tokens from anon, authenticated, public;
+
+-- 새 토큰 만들기 (기존 토큰은 모두 폐기) → 토큰 원문은 이때 한 번만 돌려줘요
+create or replace function public.timebox_mcp_rotate()
+returns text
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  t text;
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  delete from public.timebox_mcp_tokens where user_id = auth.uid();
+  t := encode(extensions.gen_random_bytes(24), 'hex');
+  insert into public.timebox_mcp_tokens (token_hash, user_id)
+  values (encode(extensions.digest(t, 'sha256'), 'hex'), auth.uid());
+  return t;
+end;
+$$;
+
+create or replace function public.timebox_mcp_revoke()
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  delete from public.timebox_mcp_tokens where user_id = auth.uid();
+$$;
+
+create or replace function public.timebox_mcp_status()
+returns json
+language sql
+security definer
+set search_path = public
+as $$
+  select json_build_object('active', count(*) > 0, 'created_at', max(created_at))
+  from public.timebox_mcp_tokens where user_id = auth.uid();
+$$;
+
+revoke all on function public.timebox_mcp_rotate() from public, anon;
+revoke all on function public.timebox_mcp_revoke() from public, anon;
+revoke all on function public.timebox_mcp_status() from public, anon;
+grant execute on function public.timebox_mcp_rotate() to authenticated;
+grant execute on function public.timebox_mcp_revoke() to authenticated;
+grant execute on function public.timebox_mcp_status() to authenticated;

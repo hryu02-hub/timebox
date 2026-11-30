@@ -191,6 +191,23 @@
       </section>
 
       <section>
+        <h3>AI 연결 (Claude · ChatGPT)</h3>
+        <p class="muted-sm">아래 주소를 Claude나 ChatGPT에 <b>커스텀 커넥터(MCP)</b>로 등록하면, AI가 플래너를 읽고 할 일·Brain Dump·타임박스·주간 태스크를 추가하거나 고칠 수 있어요.</p>
+        <p class="msg" id="mcpInfo"></p>
+        <div id="mcpUrlBox" hidden>
+          <div class="copy-row">
+            <input id="mcpUrl" type="text" readonly spellcheck="false" aria-label="AI 연결 주소">
+            <button type="button" class="btn" id="mcpCopy">복사</button>
+          </div>
+          <p class="muted-sm warn">이 주소는 비밀번호와 같아요. 다른 사람에게 보여주지 마세요. 창을 닫으면 다시 볼 수 없어요(새로 만들면 돼요).</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn primary" id="mcpCreate">연결 주소 만들기</button>
+          <button type="button" class="btn" id="mcpRevoke" hidden>연결 끊기</button>
+        </div>
+      </section>
+
+      <section>
         <h3>백업</h3>
         <p class="muted-sm">이 기기에 저장된 모든 기록을 파일로 내보내거나 불러와요.</p>
         <div class="btn-row">
