@@ -178,3 +178,9 @@ revoke all on function public.timebox_mcp_status() from public, anon;
 grant execute on function public.timebox_mcp_rotate() to authenticated;
 grant execute on function public.timebox_mcp_revoke() to authenticated;
 grant execute on function public.timebox_mcp_status() to authenticated;
+
+-- 7) MCP Edge Function(서비스 키)이 쓰는 최소 권한
+grant select on table public.timebox_mcp_tokens to service_role;
+grant select, insert, update on table public.timebox_days to service_role;
+grant select, insert, update on table public.timebox_weeks to service_role;
+grant select on table public.timebox_settings to service_role;

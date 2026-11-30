@@ -9,7 +9,17 @@
 type Json = any;
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
-const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+// 서비스 키: 예전 형식(SUPABASE_SERVICE_ROLE_KEY) 또는 새 형식(SUPABASE_SECRET_KEYS, JSON)
+const SERVICE_KEY = (() => {
+  const legacy = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (legacy) return legacy;
+  try {
+    const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}');
+    return String(keys.default ?? Object.values(keys)[0] ?? '');
+  } catch {
+    return '';
+  }
+})();
 const TZ = 'Asia/Seoul';
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const DAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'];
