@@ -1,6 +1,6 @@
 // 오프라인에서도 앱이 열리도록 앱 파일을 캐시해요.
 // 앱 파일은 '네트워크 우선'이라 업데이트가 바로 반영되고, 오프라인이면 캐시를 써요.
-const CACHE = 'timebox-v6';
+const CACHE = 'timebox-v7';
 const SHELL = [
   './',
   'index.html',

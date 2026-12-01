@@ -236,6 +236,9 @@ input[type="text"].bare {
 }
 .slot-time { font-size: 12.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .slot.hour .slot-time { color: var(--text); font-weight: 600; }
+.slot-time .plus1 { font-size: 9.5px; font-weight: 700; color: var(--accent); margin-left: 2px; vertical-align: 4px; }
+.slot.late .slot-time { color: var(--muted); }
+.slot.late.hour .slot-time { color: var(--muted); }
 .slot-input {
   border: 0; background: transparent; outline: none; height: 38px; padding: 0 8px;
   border-radius: 8px; width: 100%; min-width: 0;

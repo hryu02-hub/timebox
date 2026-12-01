@@ -35,6 +35,8 @@ const INSTRUCTIONS = [
   '- 우선순위 목록: 1~3번이 Top 3(컬러), 4번부터는 추가 할 일이에요.',
   '- 주간 태스크를 요일에 배정하면 그 날 우선순위 목록에 자동으로 들어가요(weekly_task=true).',
   '- 타임박스: 시작 HH:MM + 길이(분). 사용자의 시간표 단위(step, 보통 30분)에 맞춰 저장돼요.',
+  '- 시간표가 자정을 넘겨 끝나면(time_grid.end > 24, 예: 26 = 다음날 02:00) 00:00~그 시각은 같은 날 계획의 늦은 밤이에요.',
+  '  그 시간대는 "00:30"처럼 그냥 주면 되고, 결과에는 "00:30 (+1)"로 표시돼요.',
   '- 바꾸기 전에 get_day / get_week로 현재 상태를 확인하고, 다른 일정과 겹치면 사용자에게 물어본 뒤 overwrite 하세요.',
 ].join('\n');
 
@@ -69,14 +71,23 @@ function parseDate(v: unknown, weekBase?: string): string {
   throw new Error(`날짜를 알 수 없어요: "${v}" (YYYY-MM-DD, today/tomorrow, 또는 요일)`);
 }
 const minToKey = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+// 보여줄 시각: 자정 이후(24:30 등)는 "00:30 (+1)"
+const clock = (m: number) => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}${m >= 1440 ? ' (+1)' : ''}`;
 function keyToMin(k: unknown): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(k ?? '').trim());
   if (!m) throw new Error(`시간은 HH:MM 형식이에요: "${k}"`);
   const h = Number(m[1]);
   const mm = Number(m[2]);
-  if (h > 24 || mm > 59 || (h === 24 && mm > 0)) throw new Error(`잘못된 시간이에요: "${k}"`);
+  if (h > 28 || mm > 59 || (h === 28 && mm > 0)) throw new Error(`잘못된 시간이에요: "${k}"`);
   return h * 60 + mm;
 }
+// 사용자가 준 시각을 시간표 기준 분으로: 자정을 넘기는 시간표에서 "00:30"은 같은 날 늦은 밤(24:30)
+function gridMin(k: unknown, grid: { start: number; end: number }): number {
+  const t = keyToMin(k);
+  if (grid.end > 24 && t < 1440 && t < grid.start * 60 && t + 1440 < grid.end * 60) return t + 1440;
+  return t;
+}
+const gridEnd = (grid: { end: number }) => Math.max(1440, grid.end * 60);
 
 // ---------- 데이터 형태 (앱과 같은 규칙) ----------
 const EMPTY = () => ({ text: '', done: false });
@@ -226,7 +237,7 @@ function blocksOf(d: Json, step: number) {
     let s: number;
     try { s = keyToMin(k); } catch { continue; }
     const dur = Math.max(step, Number(v.dur) || step);
-    out.push({ key: k, startMin: s, endMin: Math.min(1440, s + dur), text: str(v.text), done: !!v.done });
+    out.push({ key: k, startMin: s, endMin: Math.min(28 * 60, s + dur), text: str(v.text), done: !!v.done });
   }
   return out.sort((a, b) => a.startMin - b.startMin);
 }
@@ -258,7 +269,7 @@ function dayView(date: string, d: Json, step: number, week: Json) {
       .map((t: Json, i: number) => ({ n: i + 1, text: t.text, done: t.done, top3: i < 3, weekly_task: !!t.wid }))
       .filter((t: Json) => str(t.text)),
     brain_dump: d.brainText,
-    timebox: blocksOf(d, step).map((b) => ({ start: minToKey(b.startMin), end: minToKey(b.endMin), minutes: b.endMin - b.startMin, text: b.text, done: b.done })),
+    timebox: blocksOf(d, step).map((b) => ({ start: clock(b.startMin), end: clock(b.endMin), minutes: b.endMin - b.startMin, text: b.text, done: b.done })),
     weekly_tasks_for_day: week.tasks.filter((t: Json) => t.day === date).map((t: Json) => ({ id: t.id, text: t.text, done: t.done })),
     review: d.review || undefined,
     rating: d.rating || undefined,
@@ -305,7 +316,7 @@ const TOOLS: Tool[] = [
             date: dt,
             weekday: DAY_NAMES[weekdayIdx(dt)],
             priorities: d.top3.map((t: Json, i: number) => ({ n: i + 1, text: t.text, done: t.done })).filter((t: Json) => str(t.text)),
-            timebox: blocksOf(d, grid.step).map((b) => `${minToKey(b.startMin)}–${minToKey(b.endMin)} ${b.text}${b.done ? ' ✓' : ''}`),
+            timebox: blocksOf(d, grid.step).map((b) => `${clock(b.startMin)}–${clock(b.endMin)} ${b.text}${b.done ? ' ✓' : ''}`),
           };
         }),
       };
@@ -409,27 +420,29 @@ const TOOLS: Tool[] = [
     run: async (uid, a) => {
       const date = parseDate(a.date);
       const text = needText(a.text);
-      const { step } = await getGrid(uid);
-      let s = keyToMin(a.start);
+      const grid = await getGrid(uid);
+      const { step } = grid;
+      let s = gridMin(a.start, grid);
       const snapped = s % step !== 0;
       s -= s % step;
-      const e0 = a.end ? keyToMin(a.end) : s + (Number(a.duration_minutes) || step);
+      let e0 = a.end ? gridMin(a.end, grid) : s + (Number(a.duration_minutes) || step);
+      if (a.end && e0 <= s && e0 + 1440 <= gridEnd(grid)) e0 += 1440; // 23:00~01:00처럼 자정을 넘는 경우
       if (e0 <= s) throw new Error('끝 시간이 시작보다 늦어야 해요');
       let e = s + Math.ceil((e0 - s) / step) * step;
-      e = Math.min(e, 1440);
+      e = Math.min(e, gridEnd(grid));
       const d = await getDay(uid, date);
       const conflicts: string[] = [];
       for (const b of blocksOf(d, step)) {
         if (!(b.startMin < e && b.endMin > s)) continue;
         if (b.text === text) { s = Math.min(s, b.startMin); e = Math.max(e, b.endMin); delete d.slots[b.key]; continue; } // 같은 일은 합치기
         if (a.overwrite) { delete d.slots[b.key]; continue; }
-        conflicts.push(`${minToKey(b.startMin)}–${minToKey(b.endMin)} ${b.text}`);
+        conflicts.push(`${clock(b.startMin)}–${clock(b.endMin)} ${b.text}`);
       }
       if (conflicts.length) throw new Error(`겹치는 일정이 있어요: ${conflicts.join(', ')}. 사용자에게 확인한 뒤 overwrite: true로 다시 호출하세요.`);
       const key = minToKey(s);
       d.slots[key] = { text, done: false, ...(e - s > step ? { dur: e - s } : {}) };
       await putDay(uid, date, d);
-      return { date, start: key, end: minToKey(e), minutes: e - s, text, note: snapped ? `시작 시간을 ${step}분 단위에 맞춰 ${key}로 조정했어요` : undefined };
+      return { date, start: clock(s), end: clock(e), minutes: e - s, text, note: snapped ? `시작 시간을 ${step}분 단위에 맞춰 ${clock(s)}로 조정했어요` : undefined };
     },
   },
   {
@@ -445,12 +458,13 @@ const TOOLS: Tool[] = [
     },
     run: async (uid, a) => {
       const date = parseDate(a.date);
-      const { step } = await getGrid(uid);
-      const t = keyToMin(a.start);
+      const grid = await getGrid(uid);
+      const { step } = grid;
+      const t = gridMin(a.start, grid);
       const d = await getDay(uid, date);
       const blocks = blocksOf(d, step);
       const b = blocks.find((x) => x.startMin <= t && t < x.endMin);
-      if (!b) throw new Error(`${minToKey(t)}에 블록이 없어요`);
+      if (!b) throw new Error(`${clock(t)}에 블록이 없어요`);
       const slot = d.slots[b.key];
       if (a.remove) {
         delete d.slots[b.key];
@@ -458,14 +472,14 @@ const TOOLS: Tool[] = [
         if (str(a.text)) slot.text = str(a.text);
         if (typeof a.done === 'boolean') slot.done = a.done;
         if (a.duration_minutes) {
-          const dur = Math.min(1440 - b.startMin, Math.max(step, Math.ceil(Number(a.duration_minutes) / step) * step));
+          const dur = Math.min(gridEnd(grid) - b.startMin, Math.max(step, Math.ceil(Number(a.duration_minutes) / step) * step));
           const clash = blocks.find((x) => x.key !== b.key && x.startMin < b.startMin + dur && x.endMin > b.startMin);
-          if (clash) throw new Error(`늘리면 ${minToKey(clash.startMin)} "${clash.text}"와 겹쳐요`);
+          if (clash) throw new Error(`늘리면 ${clock(clash.startMin)} "${clash.text}"와 겹쳐요`);
           if (dur > step) slot.dur = dur; else delete slot.dur;
         }
       }
       await putDay(uid, date, d);
-      return { date, block: `${minToKey(b.startMin)}–${minToKey(b.endMin)} ${b.text}`, result: a.remove ? '삭제했어요' : '수정했어요', now: a.remove ? undefined : slot };
+      return { date, block: `${clock(b.startMin)}–${clock(b.endMin)} ${b.text}`, result: a.remove ? '삭제했어요' : '수정했어요', now: a.remove ? undefined : slot };
     },
   },
   {

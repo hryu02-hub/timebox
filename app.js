@@ -50,6 +50,8 @@
   const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const shiftDate = (s, n) => { const d = parseDate(s); d.setDate(d.getDate() + n); return toStr(d); };
   const minToKey = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+  // 화면에 보여줄 시각 (24:30 → 00:30)
+  const clockOf = (m) => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
   let toastTimer = 0;
@@ -449,7 +451,11 @@
       const main = el('div', { class: 'slot-main' }, el('div', { class: 'ev-list' }), input);
       const handle = el('span', { class: 'ext-handle', title: '끌어서 시간 늘리기/줄이기', 'aria-hidden': 'true' }, el('i'), el('b', { class: 'ext-tip' }));
       handle.addEventListener('pointerdown', (e) => startExtend(e, handle));
-      row.append(el('span', { class: 'slot-time' }, isHour ? key : key.slice(2)), main, cb, handle);
+      // 자정 이후 칸(24:00~)은 00:00처럼 보여주고 '+1' 표시
+      const timeLabel = el('span', { class: 'slot-time' }, isHour ? clockOf(keyToMin(key)) : key.slice(2));
+      if (isHour && keyToMin(key) >= 1440) timeLabel.append(el('small', { class: 'plus1', title: '다음날' }, '+1'));
+      if (keyToMin(key) >= 1440) row.classList.add('late');
+      row.append(timeLabel, main, cb, handle);
       tagSlot(row, data.text);
       box.append(row);
     }
@@ -561,7 +567,7 @@
       const target = cand[n].getBoundingClientRect();
       const origin = endRow.getBoundingClientRect();
       handle.style.transform = `translate(-50%, ${target.bottom - origin.bottom}px)`;
-      tip.textContent = `${minToKey(startMin)}–${minToKey(startMin + curDur)} · ${fmtDur(curDur)}`;
+      tip.textContent = `${clockOf(startMin)}–${clockOf(startMin + curDur)} · ${fmtDur(curDur)}`;
     };
     const tick = () => {
       const area = scrollArea();
@@ -595,7 +601,7 @@
       if (curDur === step) delete s.dur; else s.dur = curDur;
       touch();
       renderSlots();
-      toast(`${minToKey(startMin)}–${minToKey(startMin + curDur)} · ${fmtDur(curDur)}`);
+      toast(`${clockOf(startMin)}–${clockOf(startMin + curDur)} · ${fmtDur(curDur)}`);
     };
     const onMove = (ev) => { lastY = ev.clientY; update(); };
     const onUp = () => finish(true);
@@ -630,11 +636,19 @@
     layoutBlocks();
   }
 
-  function markNow() {
-    $$('#slots .slot.now').forEach((r) => r.classList.remove('now'));
-    if (cur !== todayStr()) return null;
+  // 시간표 기준 '지금': 시간표가 자정을 넘겨 끝나면(예: 02:00) 새벽 시간은 전날 계획에 속해요
+  function nowSlot() {
     const d = new Date();
     const m = d.getHours() * 60 + d.getMinutes();
+    if (settings.end > 24 && m < (settings.end - 24) * 60) return { date: shiftDate(todayStr(), -1), min: m + 1440 };
+    return { date: todayStr(), min: m };
+  }
+
+  function markNow() {
+    $$('#slots .slot.now').forEach((r) => r.classList.remove('now'));
+    const now = nowSlot();
+    if (cur !== now.date) return null;
+    const m = now.min;
     if (m < settings.start * 60 || m >= settings.end * 60) return null;
     const start = settings.start * 60;
     const key = minToKey(start + Math.floor((m - start) / settings.step) * settings.step);
@@ -881,7 +895,7 @@
   const gcalReady = () => !!(settings.gcalUrl && settings.gcalKey);
   const gcalCached = (s) => store.get('tb:gcal:' + s, null);
   const keyToMin = (k) => { const [h, m] = k.split(':').map(Number); return h * 60 + m; };
-  const fmtMin = (m) => minToKey(Math.min(m, 1440));
+  const fmtMin = (m) => clockOf(m);
 
   function newSecret() {
     const bytes = new Uint8Array(24);
@@ -976,8 +990,21 @@
     const s = cur;
     paintEvents();
     if (!gcalReady()) return;
-    await fetchEvents(s, force);
+    // 시간표가 자정을 넘기면 다음날 새벽 일정도 함께
+    await Promise.all([fetchEvents(s, force), settings.end > 24 ? fetchEvents(shiftDate(s, 1), force) : null]);
     if (s === cur) paintEvents();
+  }
+
+  // 이 날 시간표에 보여줄 일정: 그날 일정 + (자정 넘는 시간표면) 다음날 새벽 일정을 +24시간으로
+  function eventsForGrid(date) {
+    const list = [...(gcalCached(date)?.events || [])];
+    if (settings.end > 24) {
+      const until = (settings.end - 24) * 60;
+      for (const ev of gcalCached(shiftDate(date, 1))?.events || []) {
+        if (!ev.allDay && ev.startMin < until) list.push({ ...ev, startMin: ev.startMin + 1440, endMin: ev.endMin + 1440 });
+      }
+    }
+    return list;
   }
 
   function evChip(ev, withTime = true) {
@@ -1002,7 +1029,7 @@
     strip.hidden = true;
     if (!gcalReady()) return;
 
-    const events = gcalCached(cur)?.events || [];
+    const events = eventsForGrid(cur);
     const outside = [];
 
     for (const ev of events) {
@@ -1445,7 +1472,11 @@
     const startSel = $('#setStart');
     const endSel = $('#setEnd');
     startSel.replaceChildren(...Array.from({ length: 24 }, (_, h) => el('option', { value: String(h) }, `${pad(h)}:00`)));
-    endSel.replaceChildren(...Array.from({ length: 24 }, (_, i) => el('option', { value: String(i + 1) }, `${pad(i + 1)}:00`)));
+    // 끝 시간은 다음날 새벽 4시(28)까지 고를 수 있어요
+    endSel.replaceChildren(...Array.from({ length: 28 }, (_, i) => {
+      const h = i + 1;
+      return el('option', { value: String(h) }, h <= 24 ? `${pad(h)}:00` : `다음날 ${pad(h - 24)}:00`);
+    }));
     startSel.value = String(settings.start);
     endSel.value = String(settings.end);
     $('#setStep').value = String(settings.step);
@@ -1454,7 +1485,7 @@
   function onTimeSettingChange() {
     let start = Number($('#setStart').value);
     let end = Number($('#setEnd').value);
-    if (end <= start) { end = Math.min(24, start + 1); $('#setEnd').value = String(end); }
+    if (end <= start) { end = Math.min(28, start + 1); $('#setEnd').value = String(end); }
     settings = { ...settings, start, end, step: Number($('#setStep').value) };
     saveSettings();
     renderSlots();
@@ -1507,7 +1538,7 @@
     $('#carryBtn').addEventListener('click', carryOver);
 
     $('#nowBtn').addEventListener('click', () => {
-      if (cur !== todayStr()) goto(todayStr());
+      if (cur !== nowSlot().date) goto(nowSlot().date);
       setTab('time');
       setTimeout(() => { if (!scrollToNow()) toast('지금은 시간표 범위 밖이에요'); }, 0);
     });
